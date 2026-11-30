@@ -10,6 +10,7 @@ import {
   workspaceDisplayPath,
 } from '../configParse.js'
 import {
+  isElevatedAutomationModeId,
   isElevatedModeId,
   TRIGGER_DEFAULTS,
   type TriggerConfig,
@@ -490,6 +491,26 @@ describe('isElevatedModeId', () => {
     expect(isElevatedModeId('agent')).toBe(true)
     expect(isElevatedModeId('default')).toBe(false)
     expect(isElevatedModeId(undefined)).toBe(false)
+  })
+})
+
+describe('isElevatedAutomationModeId', () => {
+  it('treats an automated Claude plan as elevated (it exits into bypass)', () => {
+    expect(isElevatedAutomationModeId('plan', 'claude-code')).toBe(true)
+    // Unknown agent: the editor default may be Claude, so stay conservative.
+    expect(isElevatedAutomationModeId('plan', undefined)).toBe(true)
+    expect(isElevatedAutomationModeId(' Plan ', 'claude-code')).toBe(true)
+  })
+
+  it('leaves non-Claude plan and ordinary modes alone', () => {
+    expect(isElevatedAutomationModeId('plan', 'codex')).toBe(false)
+    expect(isElevatedAutomationModeId('default', 'claude-code')).toBe(false)
+    expect(isElevatedAutomationModeId(undefined, 'claude-code')).toBe(false)
+  })
+
+  it('keeps the bypass-class ids elevated for every agent', () => {
+    expect(isElevatedAutomationModeId('bypassPermissions', 'codex')).toBe(true)
+    expect(isElevatedAutomationModeId('auto', undefined)).toBe(true)
   })
 })
 

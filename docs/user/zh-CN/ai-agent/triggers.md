@@ -231,7 +231,7 @@
 | --- | --- | --- | --- | --- |
 | `agent` | 否 | 非空字符串 | 编辑器默认 Agent | 例如 `claude-code`、`codex`。不是内置已知的 Agent（没有保守默认档）时，必须同时显式配置 `mode`，否则该轮启动失败。 |
 | `cwd` | 否 | 相对路径 | 工作区根目录 | 相对 `workspace`，必须落在其下；禁止以 `/`、盘符开头、包含 `..` 或 `:`，也不能有被 Windows 静默改写的尾随 `.` / 空格。 |
-| `mode` | 否 | 非空字符串 | 该 Agent 的保守档（Claude Code 为 `default`，Codex 为 `read-only`） | 显式的 mode id。`bypassPermissions` / `auto` / `acceptEdits` / `agent` / `full-access` / `agent-full-access` / `danger-full-access`（不区分大小写）属于高权限模式；激活确认对话框会额外警告（事件源 + 高权限时警告更强），确认后才会运行。 |
+| `mode` | 否 | 非空字符串 | 该 Agent 的保守档（Claude Code 为 `default`，Codex 为 `read-only`） | 显式的 mode id。`bypassPermissions` / `auto` / `acceptEdits` / `agent` / `full-access` / `agent-full-access` / `danger-full-access`（不区分大小写）属于高权限模式；激活确认对话框会额外警告（事件源 + 高权限时警告更强），确认后才会运行。Claude 的 `plan` 也会被当作高权限：计划完成后自动化会话会自动以 `bypassPermissions` 继续。 |
 | `model` | 否 | 非空字符串 | 该 Agent 的默认模型 | 本次会话使用的模型 id。 |
 | `skill` | 否 | `^[A-Za-z0-9][A-Za-z0-9:_-]*$` | 无 | 技能名。渲染 prompt 时会自动作为首行 `/技能名` 显式调用。 |
 | `prompt` | 否* | 字符串 | 空 | 提示词模板；可用 `{{event.字段}}` 引用事件数据。 |
@@ -457,12 +457,14 @@ node .claude/skills/swarm-triage/scripts/swarm.mjs approve <reviewId> --url <swa
 | 机制 | 手动会话 | 自动化会话 |
 | --- | --- | --- |
 | 个人自动批准（`acp.permissions.autoApprove` / 按工具类型的自动放行） | 生效 | **不应用** |
-| 计划权限策略（`agentSettings.claude.planPermissionPolicy`） | 生效 | 强制 **Manual** |
-| 计划审批卡倒计时（`acp.plan.autoExecute`） | 生效 | **禁用**，一律等人工 |
+| 计划权限策略（`agentSettings.claude.planPermissionPolicy`） | 生效 | 强制 **Manual**（只约束计划制定期间） |
+| 计划审批卡倒计时（`acp.plan.autoExecute`） | 生效 | Claude plan 会话**固定以 `bypassPermissions` 继续**，不读个人设置；3 秒倒计时可暂停/取消 |
 | 「始终允许」选项 | 提供 | **隐藏**，也不会写回你的个人规则 |
 | 写入本次运行目录（`runDir`）的文件 | 正常审批 | 满足条件时**自动允许一次** |
 
-「写入运行目录自动允许」的条件是：工具调用类型为**编辑（写文件）**，请求明确列出了目标路径、所有路径都在 `runDir` 下，且路径里不含 `..`。读文件、执行命令、删除 / 移动文件等其它请求仍然会走审批卡。这个自动放行不解析符号链接；但创建符号链接本身需要执行命令，而命令仍要人工审批，因此无人值守时 Agent 无法先伪造一个再借它越界。
+「写入运行目录自动允许」的条件是：工具调用类型为**编辑（写文件）**，请求明确列出了目标路径、所有路径都在 `runDir` 下，且路径里不含 `..`。读文件、执行命令、删除 / 移动文件等其它请求仍然会走审批卡。这个自动放行不解析符号链接；保守模式下创建符号链接本身需要执行命令、而命令仍要人工审批，因此无人值守时 Agent 无法先伪造一个再借它越界。`plan`（计划完成后自动进入 bypass）与 `bypassPermissions` 触发器没有这层命令审批保护，runDir 路径检查只防误写，不是安全边界。
+
+计划审批卡对自动化 Claude plan 会话固定以 `bypassPermissions` 继续：Agent 没有提供该批准选项（例如机器禁用了 bypass）时回人工卡，不会降级到其它模式。倒计时被取消后，卡片上也不会再提供 bypass 选项（「始终允许」类选项对自动化会话隐藏）。
 
 其余权限请求照常弹出审批卡，并走现有的桌面通知 / 手机收件箱 / 推送。没人处理时，等待到 `approvalTimeoutMin` 就取消该轮，运行结果记为 `approval-timeout`。
 
@@ -484,7 +486,7 @@ node .claude/skills/swarm-triage/scripts/swarm.mjs approve <reviewId> --url <swa
 
 如果默认 Agent 没有保守默认模式、触发器又没配置 `mode`，对话框会明确提示必须先配置模式——不会擅自选一个宽松档。
 
-当 `mode` 是 bypass 类（`bypassPermissions` / `auto` / `acceptEdits` / `agent` / `full-access` / `agent-full-access` / `danger-full-access`，不区分大小写）时，对话框会给出高权限警告；如果同时是**事件源**（事件数据里有外部不可信文本，例如审核描述），警告会更强。
+当 `mode` 是 bypass 类（`bypassPermissions` / `auto` / `acceptEdits` / `agent` / `full-access` / `agent-full-access` / `danger-full-access`，不区分大小写），或 Claude 自动化的 `plan`（计划完成后会进入 bypass）时，对话框会给出高权限警告；如果同时是**事件源**（事件数据里有外部不可信文本，例如审核描述），警告会更强。
 
 确认的**边界**：它只覆盖触发器定义本身，**不覆盖被引用的 skill / 脚本文件的内容**。skill 目录里的 `SKILL.md`、`swarm.mjs` 等可以独立更新，改动它们不会让确认失效，也不会重新弹窗。请把被引用的脚本当作你自己的代码来审查和信任。
 

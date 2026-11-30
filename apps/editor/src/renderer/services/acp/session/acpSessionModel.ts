@@ -440,9 +440,9 @@ export interface AcpPendingPermission {
   /** Same as cancel; `reason` distinguishes a user cancel from a supersede. */
   cancelWithSource(source: AcpSettleSource, reason?: AcpSettleReason): void
   /**
-   * ExitPlanMode 的自动执行（`acp.plan.autoExecute` 非 off 时由 service 附加）：
-   * service 持有倒计时，即使会话 tab 未挂载也会到点执行。设置值不在本次 options
-   * 里时不附加（正常弹卡）。
+   * ExitPlanMode 的自动执行：人工会话按 `acp.plan.autoExecute`，自动化 Claude plan
+   * 会话固定以 bypassPermissions（由 service 附加）。service 持有倒计时，即使会话
+   * tab 未挂载也会到点执行；目标选项不在本次 options 里时不附加（正常弹卡）。
    */
   readonly autoResolve?: AcpAutoResolve
 }

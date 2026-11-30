@@ -27,10 +27,22 @@ export function PermissionCard({ session }: { session: IAcpSession }) {
   const pending = useObservable(session.pendingPermission)
   if (!pending) return null
   // key 强制每个新请求整体重挂载：steering 输入框以单个请求为生命周期。
-  return <ActivePermissionCard key={pending.requestId} pending={pending} />
+  return (
+    <ActivePermissionCard
+      key={pending.requestId}
+      pending={pending}
+      automation={session.automation !== undefined}
+    />
+  )
 }
 
-function ActivePermissionCard({ pending }: { pending: AcpPendingPermission }) {
+function ActivePermissionCard({
+  pending,
+  automation,
+}: {
+  pending: AcpPendingPermission
+  automation: boolean
+}) {
   const [steer, setSteer] = useState('')
 
   const allowOnce = pending.options.find((o) => o.kind === 'allow_once')
@@ -139,7 +151,8 @@ function ActivePermissionCard({ pending }: { pending: AcpPendingPermission }) {
       </div>
       {isPlanReview && (
         <div className={styles['permissionAuto']}>
-          <PlanAutoExecuteToggle onUnchecked={() => auto?.cancel()} />
+          {/* 自动化计划固定以 bypass 继续，开关只读写个人设置，展示出来只会误导。 */}
+          {!automation && <PlanAutoExecuteToggle onUnchecked={() => auto?.cancel()} />}
           {autoActive && auto && (
             <span
               className={styles['permissionAutoCountdown']}

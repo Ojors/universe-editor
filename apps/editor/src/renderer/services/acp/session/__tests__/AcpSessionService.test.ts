@@ -9383,6 +9383,7 @@ describe('AcpSessionService — automated session permissions', () => {
   ]
 
   const planOptions: RequestPermissionRequest['options'] = [
+    { optionId: 'exit-plan-bypass', name: 'Yes, and bypass permissions', kind: 'allow_always' },
     { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
     { optionId: 'exit-plan-default', name: 'Yes, manually approve edits', kind: 'allow_once' },
     { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' },
@@ -9442,8 +9443,9 @@ describe('AcpSessionService — automated session permissions', () => {
   async function connectAutomated(
     svc: AcpSessionService,
     decidePermission: AcpAutomationProfile['decidePermission'] = () => undefined,
+    agentId = 'claude-code',
   ): Promise<IAcpSession> {
-    const session = await svc.createSession('claude-code', {
+    const session = await svc.createSession(agentId, {
       automationProfile: {
         origin: { ...ORIGIN, runDir: RUN_DIR },
         suppressCompletionNotify: true,
@@ -9530,10 +9532,59 @@ describe('AcpSessionService — automated session permissions', () => {
     expect(h.permission.persisted).toEqual([])
   })
 
-  it('never arms plan auto-execute on an automated session', async () => {
+  it('arms the fixed bypass exit on a Claude plan-mode automated session', async () => {
     const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
-    h.config.update('acp.plan.autoExecute', 'auto', ConfigurationTarget.Memory)
+    // The personal setting must not matter for automated runs.
+    h.config.update('acp.plan.autoExecute', 'off', ConfigurationTarget.Memory)
     const session = await connectAutomated(h.svc)
+    vi.useFakeTimers()
+    try {
+      const promise = h.svc.onRequestPermission(
+        permissionRequest(session, 'switch_mode', [], planOptions),
+      )
+      const pending = session.pendingPermission.get()!
+      expect(pending.autoResolve?.optionId).toBe('exit-plan-bypass')
+      // allow_always stays hidden from the human-facing card.
+      expect(pending.options.map((option) => option.optionId)).not.toContain('exit-plan-bypass')
+
+      await vi.advanceTimersByTimeAsync(PLAN_AUTO_EXECUTE_DELAY_MS)
+      await expect(promise).resolves.toEqual({
+        outcome: { outcome: 'selected', optionId: 'exit-plan-bypass' },
+      })
+      expect(h.permission.persisted).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('falls back to the human card when the agent offers no bypass exit option', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc)
+
+    const pending = await expectCard(
+      h.svc,
+      session,
+      permissionRequest(
+        session,
+        'switch_mode',
+        [],
+        [
+          { optionId: 'exit-plan-auto', name: 'Yes, and use auto mode', kind: 'allow_always' },
+          {
+            optionId: 'exit-plan-default',
+            name: 'Yes, manually approve edits',
+            kind: 'allow_once',
+          },
+          { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' },
+        ],
+      ),
+    )
+    expect(pending.autoResolve).toBeUndefined()
+  })
+
+  it('does not arm the bypass exit for a non-Claude automated plan session', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc, () => undefined, 'codex')
 
     const pending = await expectCard(
       h.svc,

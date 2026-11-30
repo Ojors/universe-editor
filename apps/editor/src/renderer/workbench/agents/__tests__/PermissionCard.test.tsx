@@ -151,6 +151,7 @@ function makeConfig(initial?: Record<string, unknown>): {
 function renderCard(
   pending: AcpPendingPermission,
   initialConfig?: Record<string, unknown>,
+  automation = false,
 ): { store: Map<string, unknown>; unmount: () => void } {
   const { config, store } = makeConfig(initialConfig)
   const services = new ServiceCollection()
@@ -176,6 +177,9 @@ function renderCard(
     id: 'A',
     pendingPermission: obs,
     sendPrompt: vi.fn(() => Promise.resolve()),
+    automation: automation
+      ? { triggerId: 'trig', triggerName: 'Trigger', eventKey: 'event:1', runId: 'run-1' }
+      : undefined,
   } as unknown as IAcpSession
   const view = render(
     <ServicesContext.Provider value={inst}>
@@ -397,6 +401,13 @@ describe('PermissionCard auto-execute (acp.plan.autoExecute)', () => {
   it('does not render the toggle for a non-plan permission', () => {
     renderCard(bashPermission())
     expect(screen.queryByTestId('acp-permission-auto-execute')).toBeNull()
+  })
+
+  it('hides the personal auto-execute toggle on an automated plan card', () => {
+    renderCard(autoPending(vi.fn(), makeAutoResolve()), undefined, true)
+
+    expect(screen.queryByTestId('acp-permission-auto-execute')).toBeNull()
+    expect(screen.getByTestId('acp-permission-auto-countdown')).toBeTruthy()
   })
 
   it('codex 形状的计划卡不渲染 steer 输入框，但保留全部选项与倒计时', () => {

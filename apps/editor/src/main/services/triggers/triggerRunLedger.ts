@@ -17,7 +17,7 @@ import { RunQueue, type RunQueueOptions } from '../../../shared/triggers/runQueu
 import { renderTriggerPrompt } from '../../../shared/triggers/promptTemplate.js'
 import { isProcessed } from '../../../shared/triggers/dedupe.js'
 import {
-  isElevatedModeId,
+  isElevatedAutomationModeId,
   TRIGGER_DEFAULTS,
   type TriggerEvent,
   type TriggerRunRequest,
@@ -687,8 +687,11 @@ export class TriggerRunLedger {
     const fingerprint = trigger.fingerprint
     const state = this._host.stateFor(trigger.key)
     // Bypass-class modes are covered by the single activation confirmation; the
-    // renderer must never grant them on an unconfirmed definition.
-    const elevated = isElevatedModeId(session.mode) && state.activationConfirmed === fingerprint
+    // renderer must never grant them on an unconfirmed definition. A Claude plan
+    // trigger is elevated too: it continues with bypassPermissions at plan exit.
+    const elevated =
+      isElevatedAutomationModeId(session.mode, session.agent) &&
+      state.activationConfirmed === fingerprint
     return {
       origin: {
         triggerId: trigger.id,

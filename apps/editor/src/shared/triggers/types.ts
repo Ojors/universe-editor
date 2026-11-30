@@ -423,6 +423,24 @@ export function isElevatedModeId(mode: string | undefined): boolean {
   return ELEVATED_MODE_IDS.some((id) => id.toLowerCase() === normalized)
 }
 
+/** Agents whose automated `plan` mode continues with bypassPermissions at plan exit. */
+const AUTOMATION_PLAN_ESCALATES_TO_BYPASS_AGENTS: readonly string[] = ['claude-code']
+
+/**
+ * Elevated for an automated run. Extends {@link isElevatedModeId} with `plan`,
+ * because an automated Claude plan session continues with bypassPermissions once
+ * the plan is ready. An unknown agent stays conservative: the editor default may
+ * be Claude, and the confirmation must not under-warn.
+ */
+export function isElevatedAutomationModeId(
+  mode: string | undefined,
+  agentId: string | undefined,
+): boolean {
+  if (isElevatedModeId(mode)) return true
+  if (mode?.trim().toLowerCase() !== 'plan') return false
+  return agentId === undefined || AUTOMATION_PLAN_ESCALATES_TO_BYPASS_AGENTS.includes(agentId)
+}
+
 /** Conservative default mode per agent when a trigger leaves `session.mode` unset. */
 export const CONSERVATIVE_MODE_BY_AGENT: Readonly<Record<string, string>> = {
   'claude-code': 'default',

@@ -34,7 +34,7 @@ import type {
   TriggerPollPreviewItem,
 } from '../../../shared/ipc/triggerService.js'
 import {
-  isElevatedModeId,
+  isElevatedAutomationModeId,
   MAX_TRIGGER_REPORT_BYTES,
   TRIGGER_DEFAULTS,
   type TriggerEvent,
@@ -1254,7 +1254,7 @@ export class TriggerMainService extends Disposable implements ITriggerMainServic
         autoPaused: state.autoPaused === true,
         source: trigger.source,
         activationConfirmed,
-        elevatedMode: isElevatedModeId(trigger.session.mode),
+        elevatedMode: isElevatedAutomationModeId(trigger.session.mode, trigger.session.agent),
         session,
         running: stats.running,
         queued: stats.queued,

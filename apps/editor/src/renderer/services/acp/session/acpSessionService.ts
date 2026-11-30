@@ -2837,9 +2837,10 @@ export class AcpSessionService
     }
     if (session.internal) return this._resolveInternalPermission(params, session)
     // An automation profile overrides the user's personal auto-approval settings:
-    // its owner decides the only silent approvals, plan-policy skip is bypassed,
-    // plan auto-execute is off, and `allow_always` is neither offered nor
-    // persisted.
+    // its owner decides the silent approvals, plan-policy skip is bypassed,
+    // `allow_always` is neither offered nor persisted. A Claude plan automation
+    // still auto-exits to bypass on the final plan review (see
+    // _automationPlanAutoResolve); permissions asked while planning stay manual.
     const automation = session.automationProfile
     const claudePlan =
       automation === undefined && isClaudeAgent(session.agentId) && this._isPlanMode(session)
@@ -2888,8 +2889,12 @@ export class AcpSessionService
       automation !== undefined ? undefined : params.options.find((o) => o.kind === 'allow_always')
     // plan 审查的自动执行：设置非 off 且目标选项确实在本次 options 里才附加
     // （例如 ALLOW_BYPASS 关闭时 bypassPermissions 缺席，降级为普通弹卡）。
-    // Automated sessions always wait for a human on the plan-approval card.
-    const autoResolveSpec = automation !== undefined ? undefined : this._planAutoResolve(params)
+    // 自动化会话不读个人设置：Claude plan 固定以 bypassPermissions 退出计划，
+    // 其它请求仍走人工卡。
+    const autoResolveSpec =
+      automation !== undefined
+        ? this._automationPlanAutoResolve(session, params)
+        : this._planAutoResolve(params)
     const requestId = generateUuid()
     return await new Promise<RequestPermissionResponse>((resolve) => {
       let settled = false
@@ -3073,27 +3078,50 @@ export class AcpSessionService
 
   /**
    * ExitPlanMode / codex plan review（kind 'switch_mode'）的自动执行判定。返回 undefined
-   * 表示走普通人工弹卡：设置 off、非计划请求，或该档位认可的批准选项不在本次 options 里。
+   * 表示走普通人工弹卡：自动执行关闭、非计划请求，或该档位认可的批准选项不在本次 options 里。
+   * `modeOverride` 供自动化会话使用，直接指定目标档位而不读个人设置。
    */
   private _planAutoResolve(
     params: RequestPermissionRequest,
+    modeOverride?: string,
   ): { optionId: string; delayMs: number } | undefined {
     // 非计划请求直接返回，否则每个普通权限请求都会落一条「回退人工确认」诊断。
     if (params.toolCall.kind !== 'switch_mode') return undefined
-    const mode = this._config.get<string>(PLAN_AUTO_EXECUTE_SETTING)
+    const mode = modeOverride ?? this._config.get<string>(PLAN_AUTO_EXECUTE_SETTING)
     const optionId = mode ? selectPlanAutoExecuteOptionId(params.options, mode) : undefined
     if (!optionId) {
       if (mode && mode !== 'off') {
         const expected = planApproveOptionIds(mode)
+        const label = modeOverride === undefined ? '计划自动执行' : '自动化计划退出'
         this._logger.warn(
           expected.length > 0
-            ? `计划自动执行回退人工确认：mode=${mode}, 期望选项=${expected.join('|')}, options=${this._optionSummary(params)}`
-            : `计划自动执行未生效：无法识别的设置值 mode=${mode}，回退人工确认`,
+            ? `${label}回退人工确认：mode=${mode}, 期望选项=${expected.join('|')}, options=${this._optionSummary(params)}`
+            : `${label}未生效：无法识别的设置值 mode=${mode}，回退人工确认`,
         )
       }
       return undefined
     }
     return { optionId, delayMs: PLAN_AUTO_EXECUTE_DELAY_MS }
+  }
+
+  /**
+   * 自动化会话的计划审批：Claude plan 完成后固定以 bypassPermissions 继续，不读个人
+   * `acp.plan.autoExecute`。非 Claude、非 plan 模式或 Agent 未提供该批准选项时返回
+   * undefined，回人工卡（fail-closed）。
+   */
+  private _automationPlanAutoResolve(
+    session: AcpSession,
+    params: RequestPermissionRequest,
+  ): { optionId: string; delayMs: number } | undefined {
+    if (params.toolCall.kind !== 'switch_mode') return undefined
+    if (!isClaudeAgent(session.agentId) || !this._isPlanMode(session)) return undefined
+    const spec = this._planAutoResolve(params, 'bypassPermissions')
+    if (spec !== undefined) {
+      this._telemetry.publicLog('acp.permission_automated_plan_auto_execute', {
+        optionId: spec.optionId,
+      })
+    }
+    return spec
   }
 
   /** 会话当前是否处于 plan 模式（Claude 计划权限策略的前置条件）。 */
@@ -3108,8 +3136,10 @@ export class AcpSessionService
    * the CLI.
    */
   private _planPolicy(sessionId: string): PlanPermissionPolicy {
-    // An automation profile owns plan approvals; unattended runs pin `manual`
-    // regardless of the personal `planPermissionPolicy` / native-plan-auto setting.
+    // An automation profile owns plan permissions *while planning*; unattended
+    // runs pin `manual` regardless of the personal `planPermissionPolicy` /
+    // native-plan-auto setting. The final plan review is handled separately by
+    // _automationPlanAutoResolve.
     const automation = this._findSession(sessionId)?.automationProfile
     if (automation !== undefined) return automation.planPolicy
     const existing = this._planPolicyBySession.get(sessionId)

@@ -16,7 +16,7 @@ poll: tracker-mcp list ──► Agent Trigger（poll 源，mcp 适配器）
                                     └─ MCP: tracker（原生 HTTP MCP；claim/get/comment/transition）
                                           │
                                           ├─ 能自动做 ──► 改代码 → pnpm check → gate → push origin/main
-                                          └─ 不能做 ────► comment 澄清 / transition planned
+                                          └─ 重大决策 ──► comment 澄清 / transition planned
 ```
 
 ## 组成
@@ -234,7 +234,7 @@ bot clone 拉下来即有，**不需要在工作区里手工创建**。本仓库
   },
   "session": {
     "agent": "claude-code",
-    "mode": "bypassPermissions",
+    "mode": "plan",
     "skill": "implement-tracker-requirement",
     "prompt": "处理需求 {{event.id}}：{{event.title}}。先 claim；不可认领就结束。",
     "mcpServers": ["tracker"],
@@ -259,8 +259,12 @@ bot clone 拉下来即有，**不需要在工作区里手工创建**。本仓库
   `/implement-tracker-requirement`。
 - `mcpServers` 会把 `tracker` 固定（pin）到该会话，后续设置变化不影响已在跑的自动化。
 - 首次运行前必须在本机确认一次：命令面板 **触发器: 确认工作区触发器…**（或在触发器列表里选
-  「确认工作区触发器」）。`mode: bypassPermissions` 属于高权限模式，激活确认对话框会额外警告；
-  确认后即放行（同一次确认覆盖高权限模式）。任何配置改动（包括 `enabled` 与 `name`）都会让确认失效。
+  「确认工作区触发器」）。`mode: plan` 会被当作高权限模式（计划完成后自动进入 bypass），
+  激活确认对话框会额外警告；任何配置改动（包括 `enabled` 与 `name`）都会让确认失效。
+- **计划完成后自动继续**：自动化 Claude plan 会话在计划审批卡上 3 秒倒计时后自动以
+  `bypassPermissions` 继续，不受个人 `acp.plan.autoExecute` 影响；后续实现、`pnpm check`、gate
+  与推送无人值守。计划制定期间的普通权限请求仍按 `manual` 弹卡——bot 机器需预先允许 `tracker`
+  MCP 工具；Agent 未提供 `exit-plan-bypass` 时回人工卡，可能停在 `approvalTimeoutMin`。
 - 未确认的触发器显示「待确认」，不会调度、不会执行 poll 取数命令，也不能「立即运行」。
 - `poll` 第一次成功取数只建基线，不会把历史需求全部跑一遍；未确认前连取数命令都不会执行。
 - `overflow` 必须用 `queue`：`drop` 丢弃的事件 key 已记入去重，该需求不会再被触发。
@@ -272,7 +276,7 @@ bot clone 拉下来即有，**不需要在工作区里手工创建**。本仓库
 > 已把 `**/.universe-editor/triggers.json` 列为禁改路径，自动改会 push 失败。
 
 > **每台机器仍需各自确认**。配置是仓库内容，可能被任何人改动；每条触发器都要在机器上执行
-> **触发器: 确认工作区触发器…**（这一次确认同时覆盖高权限模式）。配置任何改动推送后
+> **触发器: 确认工作区触发器…**。配置任何改动推送后
 > 各机器都要重新确认，未确认前不调度——这正好是配置变更的天然人工复核点。
 
 ### 6. 先观察再放开
@@ -342,4 +346,4 @@ curl -s https://tracker.example.com/mcp \
 - gate 误报：先看违规清单；确实需要改禁改路径时，转人工处理，不要临时删 hook 或改阈值硬上限。
 - `poll` 无输出时，可先手动运行 `node scripts/tracker/tracker-mcp.mjs list`，确认取数本身是否正常。
 - **触发器: 列出触发器…** 里显示「待确认」：触发器还没在本机确认，或配置改动让定义指纹失效
-  （包括 `enabled` / `name` 这类改动）。重新执行 **触发器: 确认工作区触发器…**（这一次确认同时覆盖 `bypassPermissions`）即可恢复调度。
+  （包括 `enabled` / `name` 这类改动）。重新执行 **触发器: 确认工作区触发器…** 即可恢复调度。

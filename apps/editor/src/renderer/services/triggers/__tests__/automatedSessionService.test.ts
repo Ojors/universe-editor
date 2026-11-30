@@ -221,6 +221,26 @@ describe('AutomatedSessionService.startAutomatedSession', () => {
     )
   })
 
+  it('requires confirmation for plan mode (automation escalates it to bypass)', async () => {
+    const h = makeHarness()
+    await expect(h.service.startAutomatedSession(request({ mode: 'plan' }))).rejects.toThrow(
+      /elevated mode/,
+    )
+    expect(h.createSession).not.toHaveBeenCalled()
+  })
+
+  it('accepts plan mode once confirmed and keeps the planning policy manual', async () => {
+    const h = makeHarness({ initialMode: 'plan' })
+    await h.service.startAutomatedSession(request({ mode: 'plan', allowElevatedMode: true }))
+    expect(h.createSession).toHaveBeenCalledWith(
+      'claude-code',
+      expect.objectContaining({
+        configDesiredOverrides: { mode: 'plan' },
+        automationProfile: expect.objectContaining({ planPolicy: 'manual' }),
+      }),
+    )
+  })
+
   it('falls back to the conservative mode for the agent', async () => {
     const h = makeHarness({ initialMode: 'default' })
     await h.service.startAutomatedSession(request())

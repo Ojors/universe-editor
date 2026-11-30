@@ -22,7 +22,7 @@
       },
       "session": {
         "agent": "claude-code",
-        "mode": "bypassPermissions",
+        "mode": "plan",
         "skill": "implement-tracker-requirement",
         "prompt": "处理需求 {{event.id}}：{{event.title}}。先 claim；不可认领就结束。",
         "mcpServers": ["tracker"],

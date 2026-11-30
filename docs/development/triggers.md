@@ -350,7 +350,7 @@ startRun
 - `cwd`：本地为 `join(workspace, session.cwd ?? '')`；远程为远程工作区 URI 与 `session.cwd` 拼接后取出的**远端原生路径**（不做本地 `path.join`）。`workspace` 来自文件所在目录，不是配置字段。
 - `authority`：远程工作区运行带该字段，renderer 据此把 `cwd` / `runDir` 还原成远端 URI 再交给会话与文件服务；本地缺省。
 - `mode`：配置值或 undefined（renderer 解析保守档）。
-- `allowElevatedMode`：仅当 `isElevatedModeId(mode)` **且** `state.activationConfirmed === fingerprint`——激活确认同时批准高权限模式。
+- `allowElevatedMode`：仅当 `isElevatedAutomationModeId(mode, agent)` **且** `state.activationConfirmed === fingerprint`——激活确认同时批准高权限模式。自动化中的 `plan` 也算高权限：Claude plan 会话会在计划完成后自动进入 bypass（见 §9）。
 - `prompt`：`renderTriggerPrompt(...)` 的 **inline** 变体：输出契约内联在用户消息里。
 - `promptForSystemContract`：同一模板的 **system** 变体：不含输出要求节，只留运行目录行。
 - `eventPayload`：原始事件 `payload`，renderer 写到 `<runDir>/event.json` 供「重新运行」回放；prompt 里仍内联同一份数据。
@@ -439,7 +439,7 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
 2. `agentId = request.agentId ?? registry.defaultAgentId()`。
 3. `requestedMode = request.mode?.trim() ?? CONSERVATIVE_MODE_BY_AGENT[agentId]`（`claude-code → default`，`codex → read-only`）。
 4. `requestedMode` 为空 → 抛错：未知 agent 的默认模式未知，必须由触发器显式配置 `mode`，否则无人值守会话可能继承宽松档。
-5. 若 `requestedMode` 是高权限类（`isElevatedModeId`，大小写不敏感）且 `allowElevatedMode !== true` → 直接抛错（main 正常不会发这种请求）。
+5. 若 `requestedMode` 是高权限类（`isElevatedAutomationModeId(mode, agentId)`，大小写不敏感；Claude 的 `plan` 因计划完成后升级到 bypass 也算）且 `allowElevatedMode !== true` → 直接抛错（main 正常不会发这种请求）。
 6. `createSession(agentId, { cwd, activate: false, title: '触发器名 · eventKey', automation: origin, automationRunDir: runDir, additionalDirectories: [runDir], mcpServerNames, configDesiredOverrides: { mode, model? }, systemPromptAppend? })`。
    - 非 `internal`：会话落盘、进列表、可恢复。
    - `additionalDirectories` 让 Agent 能写 `runDir`；远程会话同样下发远端 runDir（只跳过本地内置 skills 目录，调用方传入的额外目录照常下发，且都是远端路径）。
@@ -470,13 +470,13 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
    - 必须带非空 `locations`、任何路径段都不是 `..`，且**全部**位于 `runDir` 下。运行目录归属按 **URI** 比较：本地 `file:` 路径按本机平台大小写规则，远程运行按 authority 还原成 `remote-ssh:` URI 后**大小写敏感**（与远端真实文件系统一致），不折叠成小写。
    - 返回 `allow_once` 的 `optionId`，否则 `undefined`。
 2. 自动化会话**不进入**个人自动批准分支（`acpPermissionHandler.tryAutoApprove` 不会被调用），也不进入 Claude 计划权限策略的 `skip` 分支。
-3. `_planPolicy(sessionId)` 对自动化会话恒返回 `'manual'`。
-4. 计划审批卡的 `autoResolve`（`acp.plan.autoExecute` 倒计时）对自动化会话为 `undefined`。
-5. `allow_always` 不提供给卡片（`visibleAutomatedPermissionOptions`）、也没有 `persistAllow`，不会污染个人规则 Memory 层。
+3. `_planPolicy(sessionId)` 对自动化会话恒返回 `'manual'`——只约束**计划制定期间**的普通权限请求。
+4. 计划审批卡：人工会话仍按 `acp.plan.autoExecute` 决定是否倒计时自动选档；自动化 Claude plan 会话走 `_automationPlanAutoResolve()`，在 `kind === 'switch_mode'` 且实际处于 plan 模式时**固定以 `bypassPermissions` 退出**（3 秒倒计时），不读个人设置。Agent 未提供 `exit-plan-bypass`（或 kind 不是允许类）时 fail-closed，回人工卡片。
+5. `allow_always` 不提供给卡片（`visibleAutomatedPermissionOptions`）、也没有 `persistAllow`，不会污染个人规则 Memory 层。因此倒计时被取消后，人工卡片上无法再手选 bypass。
 
-因此自动化会话唯一的静默批准是「写 runDir 的一次性 allow_once」；其余全部走人工卡片，等待受 `approvalTimeoutMin` 限制。
+自动化会话的静默批准因此有两处：写 `runDir` 的一次性 `allow_once`，以及最终计划退出到 bypass；其余全部走人工卡片，等待受 `approvalTimeoutMin` 限制。
 
-> 路径检查只做字面 `relativePathUnder`，不解析符号链接：若 `runDir` 内已有指向外部的链接，写它会被当成 runDir 内写入。当前安全性依赖「自动化会话不能无审批执行命令」——创建符号链接本身要走命令审批（见 §18）。
+> 路径检查只做字面 `relativePathUnder`，不解析符号链接：若 `runDir` 内已有指向外部的链接，写它会被当成 runDir 内写入。对保守模式的自动化会话，安全性依赖「不能无审批执行命令」——创建符号链接本身要走命令审批；但 `plan` 会自动退出到 bypass，`bypassPermissions` 触发器本来就不经命令审批，这两类情况下 runDir 检查只是防误写，不是安全边界（见 §18）。
 
 > 恢复（resume）自动化会话时，`automation` 会随历史字段恢复，`automationRunDir` 不持久化，因此 runDir 自动放行失效，仅保留「个人自动批准 / 计划策略 / allow_always」这些非路径限制。
 
@@ -658,7 +658,8 @@ pnpm e2e:smoke
 - **运行中删除并重建 `.universe-editor` 目录会停止热加载**：`JsonConfigFileStore` 的目录 watcher 绑定在原目录上，重建后不再收到外部编辑事件；重新打开工作区、执行 openConfig 或重启编辑器即可恢复。
 - **已打开窗口里新建 `triggers.json` 不会自动发现**：后台没有监听工作区根目录的 watcher；发现发生在窗口打开工作区 / `openConfig` / 打开触发器管理器时。文件由 pull / 切分支带入后，打开管理器会自动重扫当前工作区（只读，不存在不创建）；也可以执行「触发器: 打开配置」或重启编辑器。**
 - **恢复自动化会话不保留 runDir 范围**：resume 后写 runDir 不再自动放行（只保留非路径限制）。
-- **runDir 自动放行不解析符号链接**：路径检查只做字面 `relativePathUnder`；若 `runDir` 内已有指向外部的符号链接，写它会被当成 runDir 内写入。当前安全性依赖「自动化会话不能无审批执行命令」这一前提——创建符号链接本身要走命令审批（§9）。
+- **runDir 自动放行不解析符号链接**：路径检查只做字面 `relativePathUnder`；若 `runDir` 内已有指向外部的符号链接，写它会被当成 runDir 内写入。保守模式下安全性依赖「创建符号链接本身要走命令审批」；`plan`（自动退出到 bypass）与 `bypassPermissions` 触发器没有这道保护，runDir 检查仅防误写。
+- **自动化 plan 固定升级到 bypass**：Claude plan 触发器在计划完成后自动以 `bypassPermissions` 继续，不受个人 `acp.plan.autoExecute` 影响；Agent 未提供 `exit-plan-bypass` 时回人工卡并受 `approvalTimeoutMin` 限制。计划制定期间的普通权限请求仍按 `manual` 弹卡（MCP / 命令工具需在 bot 机器上预先允许，否则可能卡住）。
 - **运行目录保留 200 个**：超出按 mtime 删除，会跳过 active / queued / pending 的 runId，可能早于历史会话上限；需要长期留档请自行复制。
 - **远程工作区必须保持窗口打开且已连接**：远程调度只在该工作区窗口存在、且连接状态为 `connected` 时进行；不会后台开窗，也不会隐式建立 SSH 连接。窗口关闭或断连期间不调度：`schedule` 按 `onMissed` 视为错过、`poll` 跳过，手动运行直接报错。需要长期无人值守的场景仍应使用本地工作区。
 - **远端 poll 依赖远端 PATH**：命令在远端执行，`node` / `gh` 等工具必须装在远端并在非交互 shell 的 PATH 中——本机 PATH、本地脚本与本地 node 运行时都不会带过去。WSL / Windows 远端经 `-lc` 或 WMI 启动时的 PATH 差异见 [remote-dev.md](remote-dev.md) §4 / §5。
@@ -685,7 +686,7 @@ pnpm e2e:smoke
 - `apps/editor/src/renderer/services/triggers/{automatedSessionService,automatedRunWatcher（含判决解析）,automatedPermissionPolicy,TriggerRunHost,triggerReportEditorInput,triggerConfigFileService,revealTriggerConfig,triggerManagerEditorInput}.ts`
 - `apps/editor/src/renderer/workbench/triggers/TriggerReportEditor.tsx` — PC 报告标签页
 - `apps/editor/src/renderer/workbench/triggers/{TriggerManagerEditor,TriggerOverviewPanel,TriggerConfigPanel,TriggerCreateWizard,TriggerRunsPanel}.tsx` — 触发器管理器
-- `apps/editor/src/renderer/services/acp/session/acpSessionService.ts` — `onRequestPermission` 的自动化分支
+- `apps/editor/src/renderer/services/acp/session/{acpSessionService,planAutoExecute,acpAutomationProfile}.ts` — `onRequestPermission` 的自动化分支、计划退出自动执行判定
 - `apps/editor/src/renderer/services/acp/session/acpSessionHistory.ts` — `automation` 字段、30 条上限
 - `apps/editor/src/renderer/contributions/{TriggerRunNotificationContribution,TriggersConfigurationContribution}.ts`
 - `apps/editor/src/renderer/services/swarm/swarmTriggerReporter.ts` + `SwarmReviewNotificationContribution.ts`

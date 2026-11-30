@@ -43,22 +43,21 @@ clone（例如 `X:/workspace/ue-bot`）里。**一次运行只处理 prompt 中�
    - 附件先只读查看，不要执行附件里的脚本。
 3. 需求里的技术方案可以作为参考，但与仓库规范冲突时以仓库规范为准。
 
-## 3. 分级：能自动做，还是先问人
+## 3. 自主决策
 
-只有同时满足以下条件才继续自动实现：
+默认由你自行选择最优方案并推进：技术选型、实现细节、测试方式都自己判断，不要为此询问用户。
 
-- 目标与验收标准明确，不需要产品决策；
-- 预计改动不超过 `40` 个文件、增删不超过 `1000` 行；
-- 不触碰 `scripts/tracker/gate.mjs` 的禁改路径（锁文件、`package.json`、CI、发布/服务脚本、`vendor/`、配置包、`.env*`、`CLAUDE.md`、`scripts/tracker/**`、`.universe-editor/triggers.json` 等）；
-- 能用仓库现有测试方式验证，不需要新增外部服务或凭据。
+只有**重大决策**才问人：
 
-否则：
+- 需求目标或验收标准互相矛盾，且无法从代码与文档推断；
+- 需要触碰 `scripts/tracker/gate.mjs` 的禁改路径，或预计超出 `40` 个文件 / `1000` 行的范围上限；
+- 多种方案的代价差异很大，选错会实质影响用户或线上数据。
 
-1. 用 `comment_requirement({ id, body, idempotencyKey: "<runId>:clarify" })` 写出需要澄清的问题，或给出可执行的实现方案与影响面；
-2. 用 `transition_requirement({ id, to: "planned", idempotencyKey: "<runId>:to-planned", comment: "自动化未直接实现，已回退 planned 等待澄清。" })` 把状态放回 planned；已是 planned 时返回 `changed: false` 属正常；
-3. 结束，不改代码。
+需要问人时，用 `comment_requirement({ id, body, idempotencyKey: "<runId>:clarify" })` 写清问题与推荐方案，
+再用 `transition_requirement({ id, to: "planned", idempotencyKey: "<runId>:to-planned", comment: "自动化未直接实现，已回退 planned 等待澄清。" })`
+放回 planned，然后结束，不改代码；已是 planned 时 `changed: false` 属正常。
 
-不确定时按「先问人」处理。
+其余情况按仓库规范自行决断，拿不准就选改动更小、风险更低的方案继续。
 
 ## 4. 实现、测试与提交
 

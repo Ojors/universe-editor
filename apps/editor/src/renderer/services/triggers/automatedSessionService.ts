@@ -31,7 +31,7 @@ import type { SessionConfigOption } from '@agentclientprotocol/sdk'
 import { TRIGGER_OUTPUT_CONTRACT_SYSTEM } from '../../../shared/triggers/promptTemplate.js'
 import {
   CONSERVATIVE_MODE_BY_AGENT,
-  isElevatedModeId,
+  isElevatedAutomationModeId,
   type TriggerRunEnd,
   type TriggerRunEventRecord,
   type TriggerRunRequest,
@@ -119,7 +119,7 @@ export class AutomatedSessionService extends Disposable implements IAutomatedSes
     if (requestedMode === undefined || requestedMode.length === 0) {
       throw new Error('未知 agent 需在触发器中显式配置 mode')
     }
-    if (isElevatedModeId(requestedMode) && !request.allowElevatedMode) {
+    if (isElevatedAutomationModeId(requestedMode, agentId) && !request.allowElevatedMode) {
       throw new Error(
         `Refusing elevated mode "${requestedMode}" for trigger ${request.origin.triggerId}: confirmation missing`,
       )

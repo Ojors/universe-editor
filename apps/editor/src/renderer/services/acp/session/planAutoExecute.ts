@@ -8,7 +8,7 @@
 import type { SessionConfigOption } from '@agentclientprotocol/sdk'
 import { isSessionModeCategory } from '../configOptionLabel.js'
 
-/** Personal setting driving the countdown on the plan-review card. */
+/** Personal setting driving the countdown on the plan-review card (manual sessions only). */
 export const PLAN_AUTO_EXECUTE_SETTING = 'acp.plan.autoExecute'
 
 /** The codex fork's approval option — its plan review has no permission tiers. */

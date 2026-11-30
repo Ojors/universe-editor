@@ -1321,6 +1321,43 @@ describe('TriggerMainService activation covers elevated mode', () => {
     )
   })
 
+  it('treats an automated Claude plan as elevated (it exits into bypass)', async () => {
+    const harness = await createHarness({
+      autoConfirm: false,
+      triggers: (workspace) => [
+        makeTrigger(workspace, {
+          session: { prompt: 'Do it', budget: BUDGET, agent: 'claude-code', mode: 'plan' },
+        }),
+      ],
+    })
+    await openGate(harness)
+    await harness.service.setPaused(harness.key, false)
+    const before = summary(await harness.service.listTriggers(), 'trigger-1')
+    expect(before.elevatedMode).toBe(true)
+    expect(before.status).toBe('needs-confirmation')
+    await expect(harness.service.runNow(harness.key)).rejects.toThrow(/Confirm this trigger/)
+
+    await confirmTrigger(harness.service, harness.key)
+    await harness.service.runNow(harness.key)
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(1))
+    expect(harness.requests[0]?.allowElevatedMode).toBe(true)
+  })
+
+  it('keeps a non-Claude plan trigger out of the elevated warning', async () => {
+    const harness = await createHarness({
+      triggers: (workspace) => [
+        makeTrigger(workspace, {
+          session: { prompt: 'Do it', budget: BUDGET, agent: 'codex', mode: 'plan' },
+        }),
+      ],
+    })
+    await openGate(harness)
+    expect(summary(await harness.service.listTriggers(), 'trigger-1').elevatedMode).toBe(false)
+    await harness.service.runNow(harness.key)
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(1))
+    expect(harness.requests[0]?.allowElevatedMode).toBe(false)
+  })
+
   it('invalidates the confirmation (and the bypass grant) when the trigger config changes', async () => {
     const harness = await createHarness({
       triggers: (workspace) => [
