@@ -70,26 +70,45 @@ export function withSelection(uri: URI, selection: ITextEditorSelection): URI {
   return uri.with({ fragment: `${selection.startLineNumber},${selection.startColumn}${end}` })
 }
 
+// Whole-fragment match: a heading anchor (`section`, `2026`) or trailing junk
+// (`L12abc`) must not be mistaken for a line location.
+const SELECTION_FRAGMENT_RE = /^L?(\d+)(?:,(\d+))?(?:-L?(\d+)(?:,(\d+))?)?$/
+
 /**
- * Pull a selection out of a URI fragment. Understands (1-based, `L` prefix optional):
- *   file.ts#73            file.ts#L73           file.ts#73,84
- *   file.ts#73-83         file.ts#L73,84-L83,52
- * Returns the parsed selection (if any) and the URI with the fragment stripped.
+ * Parse a pure selection fragment (1-based, `L` prefix optional):
+ *   `73`   `L73`   `73,84`   `73-83`   `L73,84-L83,52`
+ * Returns `undefined` unless the whole fragment is a valid location with
+ * positive line/column values and a non-decreasing end line.
+ */
+export function parseSelectionFragment(fragment: string): ITextEditorSelection | undefined {
+  const match = SELECTION_FRAGMENT_RE.exec(fragment)
+  if (!match) return undefined
+  const startLineNumber = parseInt(match[1]!, 10)
+  const startColumn = match[2] ? parseInt(match[2], 10) : 1
+  const endLineNumber = match[3] ? parseInt(match[3], 10) : undefined
+  const endColumn = match[4] ? parseInt(match[4], 10) : undefined
+  if (startLineNumber < 1 || startColumn < 1) return undefined
+  if (endLineNumber !== undefined && endLineNumber < startLineNumber) return undefined
+  if (endColumn !== undefined && endColumn < 1) return undefined
+  return {
+    startLineNumber,
+    startColumn,
+    ...(endLineNumber !== undefined ? { endLineNumber } : {}),
+    ...(endLineNumber !== undefined ? { endColumn: endColumn ?? 1 } : {}),
+  }
+}
+
+/**
+ * Pull a selection out of a URI fragment (see {@link parseSelectionFragment}).
+ * Returns the parsed selection (if any) and the URI with the fragment stripped
+ * only when the fragment was a location; non-location fragments are preserved.
  */
 export function extractSelection(uri: URI): {
   selection: ITextEditorSelection | undefined
   uri: URI
 } {
-  let selection: ITextEditorSelection | undefined
-  const match = /^L?(\d+)(?:,(\d+))?(?:-L?(\d+)(?:,(\d+))?)?/.exec(uri.fragment)
-  if (match) {
-    selection = {
-      startLineNumber: parseInt(match[1]!, 10),
-      startColumn: match[2] ? parseInt(match[2], 10) : 1,
-      ...(match[3] ? { endLineNumber: parseInt(match[3], 10) } : {}),
-      ...(match[3] ? { endColumn: match[4] ? parseInt(match[4], 10) : 1 } : {}),
-    }
-    uri = uri.with({ fragment: '' })
-  }
-  return { selection, uri }
+  const selection = parseSelectionFragment(uri.fragment)
+  return selection === undefined
+    ? { selection: undefined, uri }
+    : { selection, uri: uri.with({ fragment: '' }) }
 }

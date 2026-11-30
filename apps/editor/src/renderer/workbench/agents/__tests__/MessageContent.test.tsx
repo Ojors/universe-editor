@@ -85,16 +85,20 @@ function renderWithFileServices(
     stat: (resource: unknown) =>
       Promise.resolve({ resource, isFile: true, isDirectory: false, size: 0, mtime: 0 }),
   } as unknown as IFileServiceType)
+  const openEditor = vi.fn()
   services.set(IEditorService, {
     _serviceBrand: undefined,
-    openEditor: vi.fn(),
+    openEditor,
   } as unknown as IEditorServiceType)
   const inst = new InstantiationService(services)
-  return render(
-    <ServicesContext.Provider value={inst}>
-      <MessageContent blocks={blocks} {...(variant ? { variant } : {})} />
-    </ServicesContext.Provider>,
-  )
+  return {
+    ...render(
+      <ServicesContext.Provider value={inst}>
+        <MessageContent blocks={blocks} {...(variant ? { variant } : {})} />
+      </ServicesContext.Provider>,
+    ),
+    openEditor,
+  }
 }
 
 describe('MessageContent', () => {
@@ -624,6 +628,24 @@ describe('MessageContent', () => {
       // fileUriLinkTarget's job (covered in markdownLinkResolve.test.ts).
       const link = screen.getByRole('link', { name: '@a.md' })
       expect(link.getAttribute('href')).toBe('file:///E:/x/a.md:10:5')
+    })
+
+    it('uses the line in the link label when the href has none', async () => {
+      const resolver = makeEditorResolver()
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+      try {
+        const { openEditor } = renderWithFileServices(
+          [{ type: 'text', text: '[`LiveSystem.ts:196`](file:///E:/x/LiveSystem.ts)' }],
+          resolver,
+          'plain',
+        )
+        fireEvent.click(screen.getByRole('link', { name: '`LiveSystem.ts:196`' }))
+        await waitFor(() => expect(openEditor).toHaveBeenCalledTimes(1))
+        expect(resolver.openEditor).not.toHaveBeenCalled()
+        expect(open).not.toHaveBeenCalled()
+      } finally {
+        open.mockRestore()
+      }
     })
 
     it('renders a relative markdown file link with its label', () => {

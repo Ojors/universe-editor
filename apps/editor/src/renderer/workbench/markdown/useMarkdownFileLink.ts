@@ -74,11 +74,14 @@ import { IWindowFocusService } from '../../services/windows/windowFocusService.j
 import { useOptionalService } from '../useService.js'
 import { useWorkspaceHome } from '../useWorkspaceHome.js'
 import {
+  fileLinkSelectionFromFragment,
+  fileLinkSelectionFromLabel,
   isLinkSuffixMatch,
   markdownLinkCandidates,
   searchGlobFor,
   searchPatternFor,
 } from './markdownLinkResolve.js'
+import { isImagePath } from '../../contributions/markdownPasteLinks.js'
 
 const CACHE_TTL = 10_000
 const SEARCH_MAX_RESULTS = 50
@@ -99,6 +102,11 @@ export interface OpenMarkdownLinkOptions {
   readonly target?: OpenTarget
   /** Markdown heading fragment from a cross-file link (`foo.md#section`). */
   readonly fragment?: string
+  /**
+   * Visible text of the link. Agents often write `[LiveSystem.ts:196](LiveSystem.ts)`,
+   * carrying the line only in the label; it is used when `fragment` has no location.
+   */
+  readonly label?: string
   /**
    * Ctrl+Alt was held (preview only — text mode can't observe Alt through
    * Monaco). For a directory target this opens the folder in the *current*
@@ -346,6 +354,21 @@ export function useMarkdownFileLink(
           return
         }
         const uri = resolution.uri
+        const markdownTarget = isMarkdownResource(uri)
+        // `#L196` used to be a dead fragment for non-markdown targets; agents also
+        // put the line in the link label. Recover either as a real selection.
+        const synthesized =
+          line === undefined && !markdownTarget && !isImagePath(uri.path)
+            ? (fileLinkSelectionFromFragment(opts?.fragment) ??
+              fileLinkSelectionFromLabel(
+                opts?.label,
+                uri.path,
+                uriIdentityService?.isCaseSensitive(uri) ?? true,
+              ))
+            : undefined
+        const effectiveLine = line ?? synthesized?.line
+        const effectiveCol = line !== undefined ? col : synthesized?.col
+        const effectiveEndLine = line !== undefined ? endLine : synthesized?.endLine
         const target = opts?.target ?? 'default'
         // A directory can't be shown as an editor: open it as a folder. Ctrl+Alt
         // (preview only) opens it in the current window; otherwise a new window —
@@ -364,7 +387,12 @@ export function useMarkdownFileLink(
         // globally unique), in the side group or an auxiliary window when a
         // modified click asked for it. A `:line` location means the user wants
         // the source at that line, so fall through.
-        if (previewLinks && groupsService && line === undefined && isMarkdownResource(uri)) {
+        if (
+          previewLinks &&
+          groupsService &&
+          effectiveLine === undefined &&
+          isMarkdownResource(uri)
+        ) {
           const preview = new MarkdownPreviewInput(uri)
           if (target !== 'default' && instantiation && auxService && uriIdentityService) {
             const result = await openSingletonWithTarget(
@@ -415,7 +443,7 @@ export function useMarkdownFileLink(
             uriIdentity: uriIdentityService,
             ...(editorResolver ? { resolver: editorResolver } : {}),
           }
-          if (line === undefined && editorResolver) {
+          if (effectiveLine === undefined && editorResolver) {
             const result = await openUriWithTarget(targets, uri, 'newWindow', { pinned: true })
             if (result.handled) return
           } else {
@@ -424,11 +452,11 @@ export function useMarkdownFileLink(
               pinned: true,
             })
             if (result.handled) {
-              if (line !== undefined && result.editor instanceof FileEditorInput) {
+              if (effectiveLine !== undefined && result.editor instanceof FileEditorInput) {
                 void revealSelectionInInput(result.editor, {
-                  startLineNumber: line,
-                  startColumn: col ?? 1,
-                  ...(endLine !== undefined ? { endLineNumber: endLine } : {}),
+                  startLineNumber: effectiveLine,
+                  startColumn: effectiveCol ?? 1,
+                  ...(effectiveEndLine !== undefined ? { endLineNumber: effectiveEndLine } : {}),
                 })
               }
               return
@@ -444,21 +472,21 @@ export function useMarkdownFileLink(
         // a line, route through the editor resolver so specialized editors win —
         // e.g. an image extension opens the image preview instead of showing the
         // binary as garbled text (mirrors the explorer / dropped-file path).
-        if (line === undefined && editorResolver) {
+        if (effectiveLine === undefined && editorResolver) {
           void editorResolver.openEditor(uri, { pinned: true })
           return
         }
         const input = instantiation.createInstance(FileEditorInput, uri)
-        if (line !== undefined) {
+        if (effectiveLine !== undefined) {
           // openEditor dedupes to an already-open tab and disposes `input`, so
           // reveal against the instance it returns (it may live in another window).
           openEditorAndReveal(
             editorService,
             input,
             {
-              startLineNumber: line,
-              startColumn: col ?? 1,
-              ...(endLine !== undefined ? { endLineNumber: endLine } : {}),
+              startLineNumber: effectiveLine,
+              startColumn: effectiveCol ?? 1,
+              ...(effectiveEndLine !== undefined ? { endLineNumber: effectiveEndLine } : {}),
             },
             { pinned: true },
           )

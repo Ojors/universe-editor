@@ -727,6 +727,7 @@ function SafeLink({ href, children }: { href: string; children: ReactNode }) {
     target: OpenTarget,
     openFolderInCurrentWindow: boolean,
     ownerWindow?: Window | null,
+    label?: string,
   ): void => {
     if (isAnchor) {
       scrollToAnchor(href)
@@ -748,6 +749,7 @@ function SafeLink({ href, children }: { href: string; children: ReactNode }) {
         // Ctrl+Alt opens a directory target in the current window (preview only).
         openFolderInCurrentWindow,
         ...(fragment !== undefined ? { fragment } : {}),
+        ...(label !== undefined ? { label } : {}),
       })
       return
     }
@@ -761,6 +763,7 @@ function SafeLink({ href, children }: { href: string; children: ReactNode }) {
           target,
           openFolderInCurrentWindow,
           ...(fileTarget.fragment !== undefined ? { fragment: fileTarget.fragment } : {}),
+          ...(label !== undefined ? { label } : {}),
         })
       }
       return
@@ -778,6 +781,7 @@ function SafeLink({ href, children }: { href: string; children: ReactNode }) {
       resolveOpenTarget(e),
       (e.ctrlKey || e.metaKey) && e.altKey,
       e.currentTarget.ownerDocument.defaultView,
+      e.currentTarget.textContent?.trim() || undefined,
     )
   }
   const onKeyDown = (e: React.KeyboardEvent<HTMLAnchorElement>): void => {
@@ -787,6 +791,7 @@ function SafeLink({ href, children }: { href: string; children: ReactNode }) {
       resolveOpenTarget(e),
       (e.ctrlKey || e.metaKey) && e.altKey,
       e.currentTarget.ownerDocument.defaultView,
+      e.currentTarget.textContent?.trim() || undefined,
     )
   }
   return (

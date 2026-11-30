@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from 'vitest'
 import { URI } from '../../base/uri.js'
-import { extractSelection, withSelection } from '../../opener/openerService.js'
+import {
+  extractSelection,
+  parseSelectionFragment,
+  withSelection,
+} from '../../opener/openerService.js'
 
 describe('withSelection', () => {
   const file = URI.file('/some/file.ts')
@@ -82,5 +86,43 @@ describe('extractSelection', () => {
   it('round-trips with withSelection', () => {
     const selection = { startLineNumber: 10, startColumn: 5, endLineNumber: 12, endColumn: 3 }
     expect(extractSelection(withSelection(base, selection)).selection).toEqual(selection)
+  })
+
+  it('does not truncate a fragment with trailing junk', () => {
+    const uri = base.with({ fragment: 'L12abc' })
+    const result = extractSelection(uri)
+    expect(result.selection).toBeUndefined()
+    expect(result.uri.fragment).toBe('L12abc')
+  })
+})
+
+describe('parseSelectionFragment', () => {
+  it('parses the accepted forms', () => {
+    expect(parseSelectionFragment('73')).toEqual({ startLineNumber: 73, startColumn: 1 })
+    expect(parseSelectionFragment('L73')).toEqual({ startLineNumber: 73, startColumn: 1 })
+    expect(parseSelectionFragment('73,84')).toEqual({ startLineNumber: 73, startColumn: 84 })
+    expect(parseSelectionFragment('73-83')).toEqual({
+      startLineNumber: 73,
+      startColumn: 1,
+      endLineNumber: 83,
+      endColumn: 1,
+    })
+    expect(parseSelectionFragment('L73,84-L83,52')).toEqual({
+      startLineNumber: 73,
+      startColumn: 84,
+      endLineNumber: 83,
+      endColumn: 52,
+    })
+  })
+
+  it('rejects non-locations and invalid ranges', () => {
+    expect(parseSelectionFragment('section-heading')).toBeUndefined()
+    expect(parseSelectionFragment('2026')).toEqual({ startLineNumber: 2026, startColumn: 1 })
+    expect(parseSelectionFragment('L1abc')).toBeUndefined()
+    expect(parseSelectionFragment('L0')).toBeUndefined()
+    expect(parseSelectionFragment('0,1')).toBeUndefined()
+    expect(parseSelectionFragment('L9-3')).toBeUndefined()
+    expect(parseSelectionFragment('L12,0')).toBeUndefined()
+    expect(parseSelectionFragment('')).toBeUndefined()
   })
 })

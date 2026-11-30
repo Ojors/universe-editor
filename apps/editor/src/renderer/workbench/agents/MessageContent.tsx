@@ -229,6 +229,7 @@ function PlainLink({ seg }: { seg: PlainLinkSegment }) {
     openFileLink(fileTarget.path, fileTarget.line, fileTarget.col, fileTarget.endLine, {
       target,
       ...(fileTarget.fragment !== undefined ? { fragment: fileTarget.fragment } : {}),
+      label: seg.text,
     })
   }
   const onClick = (e: React.MouseEvent<HTMLAnchorElement>): void => {

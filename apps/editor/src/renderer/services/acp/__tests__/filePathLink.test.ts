@@ -270,6 +270,10 @@ describe('matchFullFilePath', () => {
   it('returns null for a bare filename (no dir separator)', () => {
     expect(matchFullFilePath('package.json')).toBeNull()
   })
+
+  it('still requires a dir separator for a bare filename with a location', () => {
+    expect(matchFullFilePath('a.ts:196')).toBeNull()
+  })
 })
 
 describe('looksLikeFilePath', () => {
@@ -277,6 +281,13 @@ describe('looksLikeFilePath', () => {
     expect(looksLikeFilePath('../foo.md')).toBe(true)
     expect(looksLikeFilePath('src/a.ts')).toBe(true)
     expect(looksLikeFilePath('index.ts')).toBe(true)
+  })
+
+  it('accepts a bare filename whose location makes it look like a scheme', () => {
+    // Explicit-link hrefs are intent; don't let `a.ts:` read as a URL scheme.
+    expect(looksLikeFilePath('a.ts:196')).toBe(true)
+    expect(looksLikeFilePath('a.ts:196:8')).toBe(true)
+    expect(looksLikeFilePath('a.ts#L196')).toBe(true)
   })
 
   it('accepts cross-file markdown fragments and @ file mentions', () => {

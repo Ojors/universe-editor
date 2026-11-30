@@ -920,6 +920,11 @@ describe('matchMarkdownLinkAt', () => {
     expect(matchMarkdownLinkAt('not at a bracket', 0)).toBeNull()
     expect(matchMarkdownLinkAt('x[ignored](https://example.com)', 0)).toBeNull()
   })
+
+  it('accepts a bare file name whose location looks like a URL scheme', () => {
+    expect(matchMarkdownLinkAt('[x](a.ts:12)', 0)?.href).toBe('a.ts:12')
+    expect(matchMarkdownLinkAt('[x](a.ts#L12)', 0)?.href).toBe('a.ts#L12')
+  })
 })
 
 describe('isSafeHref', () => {

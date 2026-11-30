@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import { URI } from '@universe-editor/platform'
 import {
+  fileLinkSelectionFromFragment,
+  fileLinkSelectionFromLabel,
   fileUriLinkTarget,
   isAbsolutePath,
   isLinkSuffixMatch,
@@ -217,6 +219,66 @@ describe('isLinkSuffixMatch', () => {
     expect(isLinkSuffixMatch('repo\\src\\app\\package.json', 'src/app/package.json', true)).toBe(
       true,
     )
+  })
+})
+
+describe('fileLinkSelectionFromFragment', () => {
+  it('parses line, column, and range fragments', () => {
+    expect(fileLinkSelectionFromFragment('L196')).toEqual({ line: 196, col: 1 })
+    expect(fileLinkSelectionFromFragment('196')).toEqual({ line: 196, col: 1 })
+    expect(fileLinkSelectionFromFragment('L9,4')).toEqual({ line: 9, col: 4 })
+    expect(fileLinkSelectionFromFragment('L9-L17')).toEqual({ line: 9, col: 1, endLine: 17 })
+  })
+
+  it('rejects anchors and malformed locations', () => {
+    expect(fileLinkSelectionFromFragment('section-heading')).toBeUndefined()
+    expect(fileLinkSelectionFromFragment('L1abc')).toBeUndefined()
+    expect(fileLinkSelectionFromFragment('L0')).toBeUndefined()
+    expect(fileLinkSelectionFromFragment(undefined)).toBeUndefined()
+  })
+})
+
+describe('fileLinkSelectionFromLabel', () => {
+  it('parses a bare file name with a location when the name matches', () => {
+    expect(
+      fileLinkSelectionFromLabel('LiveSystem.ts:196', '/repo/src/LiveSystem.ts', true),
+    ).toEqual({
+      line: 196,
+      col: 1,
+    })
+    expect(fileLinkSelectionFromLabel('a.ts:9:4', '/repo/a.ts', true)).toEqual({
+      line: 9,
+      col: 4,
+    })
+    expect(fileLinkSelectionFromLabel('a.ts:9-17', '/repo/a.ts', true)).toEqual({
+      line: 9,
+      col: 1,
+      endLine: 17,
+    })
+  })
+
+  it('strips wrapping punctuation and honours case sensitivity', () => {
+    expect(fileLinkSelectionFromLabel('(a.ts:196)', '/repo/a.ts', true)).toEqual({
+      line: 196,
+      col: 1,
+    })
+    expect(fileLinkSelectionFromLabel('`a.ts:196`', '/repo/a.ts', true)).toEqual({
+      line: 196,
+      col: 1,
+    })
+    expect(fileLinkSelectionFromLabel('A.TS:196', '/repo/a.ts', false)).toEqual({
+      line: 196,
+      col: 1,
+    })
+    expect(fileLinkSelectionFromLabel('A.TS:196', '/repo/a.ts', true)).toBeUndefined()
+  })
+
+  it('rejects mismatched names, second paths, and prose', () => {
+    expect(fileLinkSelectionFromLabel('a.ts:196', '/repo/b.ts', true)).toBeUndefined()
+    expect(fileLinkSelectionFromLabel('src/a.ts:196', '/repo/src/a.ts', true)).toBeUndefined()
+    expect(fileLinkSelectionFromLabel('see a.ts:196', '/repo/a.ts', true)).toBeUndefined()
+    expect(fileLinkSelectionFromLabel('a.ts', '/repo/a.ts', true)).toBeUndefined()
+    expect(fileLinkSelectionFromLabel(undefined, '/repo/a.ts', true)).toBeUndefined()
   })
 })
 

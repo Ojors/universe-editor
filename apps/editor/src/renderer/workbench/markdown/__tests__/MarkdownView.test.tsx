@@ -40,6 +40,7 @@ import {
   type IMarkdownPreviewController,
 } from '../../../services/editor/MarkdownPreviewRegistry.js'
 import { MarkdownPreviewViewStateCache } from '../../../services/editor/MarkdownPreviewViewStateCache.js'
+import { FileEditorRegistry } from '../../../services/editor/FileEditorRegistry.js'
 
 // Monaco won't load under happy-dom; stub so CodeBlock falls back to plain text.
 vi.mock('../../editor/monaco/MonacoLoader.js', () => ({
@@ -61,6 +62,7 @@ afterEach(() => {
   cleanup()
   MarkdownPreviewRegistry._resetForTests()
   MarkdownPreviewViewStateCache._resetForTests()
+  FileEditorRegistry._resetForTests()
   vi.restoreAllMocks()
   renderMock.mockReset()
   delete (window as { ipc?: unknown }).ipc
@@ -212,6 +214,42 @@ function renderMarkdown(text: string, testId?: string) {
       <MarkdownView text={text} {...(testId !== undefined ? { testId } : {})} />
     </ServicesContext.Provider>,
   )
+}
+
+function renderFileLink(text: string, files: readonly string[], previewLinks = false) {
+  const setSelection = vi.fn()
+  const revealRange = vi.fn()
+  const focus = vi.fn()
+  const openFile = vi.fn((input: EditorInput) => {
+    FileEditorRegistry.register(input, {
+      setSelection,
+      revealRangeInCenterIfOutsideViewport: revealRange,
+      focus,
+    } as never)
+    return input
+  })
+  const resolverOpen = vi.fn().mockResolvedValue(undefined)
+  const services = new ServiceCollection()
+  services.set(IEditorResolverService, makeResolver(resolverOpen))
+  services.set(IConfigurationService, makeConfig())
+  services.set(IThemeService, makeThemeService())
+  services.set(
+    IFileService,
+    makeFileService((resource) => files.includes(resource.path)),
+  )
+  services.set(IEditorService, makeEditorService(openFile))
+  services.set(IEditorGroupsService, makeGroupsService([]))
+  const inst = new InstantiationService(services)
+  render(
+    <ServicesContext.Provider value={inst}>
+      <MarkdownView
+        text={text}
+        baseUri={URI.file('/repo/docs')}
+        {...(previewLinks ? { previewLinks: true } : {})}
+      />
+    </ServicesContext.Provider>,
+  )
+  return { setSelection, resolverOpen, openFile }
 }
 
 describe('MarkdownView', () => {
@@ -972,5 +1010,54 @@ describe('linkHandler + extraHrefSchemes', () => {
     expect(screen.queryByTestId('md-filepath')).toBeNull()
     expect(screen.queryByRole('link')).toBeNull()
     expect(container.querySelector('code')?.textContent).toBe('apps/editor/src/main.ts')
+  })
+})
+
+describe('MarkdownView file link locations', () => {
+  it('jumps to a #L fragment on a non-markdown target', async () => {
+    const { setSelection, resolverOpen } = renderFileLink('[x](./a.ts#L196)', ['/repo/docs/a.ts'])
+
+    screen.getByRole('link', { name: 'x' }).click()
+
+    await waitFor(() => expect(setSelection).toHaveBeenCalledTimes(1))
+    expect(setSelection).toHaveBeenCalledWith({
+      startLineNumber: 196,
+      startColumn: 1,
+      endLineNumber: 196,
+      endColumn: 1,
+    })
+    expect(resolverOpen).not.toHaveBeenCalled()
+  })
+
+  it('honours the line in the link label when the href has none', async () => {
+    const { setSelection } = renderFileLink('[`LiveSystem.ts:196`](./LiveSystem.ts)', [
+      '/repo/docs/LiveSystem.ts',
+    ])
+
+    screen.getByRole('link', { name: 'LiveSystem.ts:196' }).click()
+
+    await waitFor(() => expect(setSelection).toHaveBeenCalledTimes(1))
+    expect(setSelection.mock.calls[0]?.[0]).toMatchObject({ startLineNumber: 196 })
+  })
+
+  it('accepts a bare file name plus :line as an explicit link target', async () => {
+    const { setSelection, resolverOpen } = renderFileLink('[x](a.ts:196)', ['/repo/docs/a.ts'])
+
+    screen.getByRole('link', { name: 'x' }).click()
+
+    await waitFor(() => expect(setSelection).toHaveBeenCalledTimes(1))
+    expect(setSelection.mock.calls[0]?.[0]).toMatchObject({ startLineNumber: 196 })
+    expect(resolverOpen).not.toHaveBeenCalled()
+  })
+
+  it('does not turn an image fragment into a text editor selection', async () => {
+    const { setSelection, resolverOpen } = renderFileLink('[x](/repo/docs/logo.png#L1)', [
+      '/repo/docs/logo.png',
+    ])
+
+    screen.getByRole('link', { name: 'x' }).click()
+
+    await waitFor(() => expect(resolverOpen).toHaveBeenCalledTimes(1))
+    expect(setSelection).not.toHaveBeenCalled()
   })
 })

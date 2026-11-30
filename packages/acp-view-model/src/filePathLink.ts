@@ -279,17 +279,20 @@ export function looksLikeFilePath(href: string): boolean {
   // A Windows drive path (`D:\…`) superficially matches the URL-scheme test
   // below (`D:` reads as a scheme), so short-circuit it as a path first.
   if (isWindowsDrivePath(target)) return true
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false // has a URL scheme
+  // Split the fragment before the scheme test: `a.ts#L12` has no scheme, and
+  // `a.ts:12` must be tested as a path before `a.ts:` reads as one.
   const { pathWithLocation } = splitFilePathFragment(target)
   if (pathWithLocation.length === 0) return false
-  // POSIX-absolute paths (leading `/`) are filesystem paths even without an
-  // extension — they too may point at a directory.
-  if (pathWithLocation.startsWith('/')) return true
   const pathPattern = atPrefixed
     ? `(?:${WIN_ABS_NO_EXT}|${UNIX_ABS_NO_EXT}|${REL_NO_EXT}|${CJK_REL_SEG}+${EXT})`
     : `(?:${WIN_ABS}|${UNIX_ABS}|${REL}|${CJK_REL_SEG}+${EXT})`
   // Both patterns carry the NAL class (\p{L}\p{N} + lookahead), which needs `u`.
-  return new RegExp(`^${pathPattern}${LOC}$`, 'u').test(pathWithLocation)
+  if (new RegExp(`^${pathPattern}${LOC}$`, 'u').test(pathWithLocation)) return true
+  // POSIX-absolute paths (leading `/`) are filesystem paths even without an
+  // extension — they too may point at a directory.
+  if (pathWithLocation.startsWith('/')) return true
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false // has a URL scheme
+  return false
 }
 
 /** Split a `path:line[:col]` / `path:line-endLine` / `path(line,col)` href into its parts. */

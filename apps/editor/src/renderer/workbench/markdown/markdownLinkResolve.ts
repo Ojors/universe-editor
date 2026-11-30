@@ -16,7 +16,12 @@
  *       picks; zero hits surfaces a "not found" notification.
  *--------------------------------------------------------------------------------------------*/
 
-import { absolutePathToWorkspaceUri, expandHomeDir, URI } from '@universe-editor/platform'
+import {
+  absolutePathToWorkspaceUri,
+  expandHomeDir,
+  parseSelectionFragment,
+  URI,
+} from '@universe-editor/platform'
 import { splitFilePathLocation } from '../../services/acp/filePathLink.js'
 
 /** True for `C:\…`, `C:/…`, or a leading `/` (POSIX absolute). */
@@ -127,6 +132,67 @@ export function isLinkSuffixMatch(
     return a === b || a.endsWith(`/${b}`)
   }
   return rel === target || rel.endsWith(`/${target}`)
+}
+
+/** A line location synthesized from a link's fragment or visible text. */
+export interface FileLinkSelection {
+  readonly line: number
+  readonly col: number
+  readonly endLine?: number
+}
+
+/**
+ * Decode a `#L196` / `#196` / `#L9,4-L17,2` fragment into a line location.
+ * Only whole-fragment locations count, so a heading anchor never matches.
+ */
+export function fileLinkSelectionFromFragment(
+  fragment: string | undefined,
+): FileLinkSelection | undefined {
+  if (fragment === undefined) return undefined
+  const selection = parseSelectionFragment(fragment)
+  if (selection === undefined) return undefined
+  return {
+    line: selection.startLineNumber,
+    col: selection.startColumn,
+    ...(selection.endLineNumber !== undefined ? { endLine: selection.endLineNumber } : {}),
+  }
+}
+
+const LABEL_WRAPPERS = /^(?:[([（【`]+)|(?:[)\]）】`]+)$/g
+
+/**
+ * Decode a line location from the link's visible text (`LiveSystem.ts:196`).
+ * The text must be one bare file name plus location whose name matches the
+ * resolved target — this is a hint, not a second path source.
+ */
+export function fileLinkSelectionFromLabel(
+  label: string | undefined,
+  targetPath: string,
+  caseSensitive: boolean,
+): FileLinkSelection | undefined {
+  if (label === undefined) return undefined
+  const text = label.trim().replace(LABEL_WRAPPERS, '').trim()
+  if (text.length === 0 || /\s/.test(text)) return undefined
+  const { path, line, col, endLine } = splitFilePathLocation(decodeMarkdownLinkPath(text))
+  if (line === undefined || line < 1) return undefined
+  if (path.length === 0 || /[/\\]/.test(path)) return undefined
+  if (!sameFileName(path, targetPath, caseSensitive)) return undefined
+  return {
+    line,
+    col: col ?? 1,
+    ...(endLine !== undefined ? { endLine } : {}),
+  }
+}
+
+function sameFileName(labelPath: string, targetPath: string, caseSensitive: boolean): boolean {
+  const a = baseName(labelPath)
+  const b = baseName(targetPath.replace(/\\/g, '/'))
+  return caseSensitive ? a === b : a.toLowerCase() === b.toLowerCase()
+}
+
+function baseName(path: string): string {
+  const index = path.lastIndexOf('/')
+  return index === -1 ? path : path.slice(index + 1)
 }
 
 export interface FileUriLinkTarget {
