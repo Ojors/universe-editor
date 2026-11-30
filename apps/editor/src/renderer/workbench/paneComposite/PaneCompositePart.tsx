@@ -19,6 +19,7 @@
 import { createElement, useState, type ComponentType, type DragEvent, type ReactNode } from 'react'
 import { IViewsService, localize } from '@universe-editor/platform'
 import type { IPart } from '@universe-editor/platform'
+import { isElementLike } from '@universe-editor/workbench-ui'
 import { useService, useObservable } from '../useService.js'
 import { usePartContainer } from '../usePartContainer.js'
 import { useViewDescriptors } from '../dnd/useViewDescriptors.js'
@@ -71,7 +72,7 @@ export function PaneCompositePart({ part, config }: Props) {
     const home = viewDescriptors.getViewContainerByViewId(payload.id)
     const shared = home !== undefined && viewDescriptors.getViewsByContainer(home.id).length > 1
     const overContainerBody =
-      e.target instanceof Element && e.target.closest('[data-container-drop]') !== null
+      isElementLike(e.target) && e.target.closest('[data-container-drop]') !== null
     return !shared || overContainerBody
   }
 
