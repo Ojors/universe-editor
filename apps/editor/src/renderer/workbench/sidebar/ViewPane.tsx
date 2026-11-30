@@ -99,7 +99,14 @@ export function ViewPane({
         onDragStart={draggable ? handleDragStart : undefined}
         onDragEnd={draggable ? handleDragEnd : undefined}
       >
-        <button className={styles['headerToggle']} onClick={onToggle} aria-expanded={open}>
+        {/* Chromium never starts a drag from a <button> inside a draggable
+            ancestor, and this button spans almost the whole header. */}
+        <button
+          className={styles['headerToggle']}
+          onClick={onToggle}
+          aria-expanded={open}
+          draggable={draggable}
+        >
           {open ? (
             <ChevronDown
               size={16}

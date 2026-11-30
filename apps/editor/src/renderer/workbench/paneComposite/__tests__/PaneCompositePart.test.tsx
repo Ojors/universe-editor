@@ -71,6 +71,14 @@ function registerContainer(location: ViewContainerLocation, label = 'Container')
   return id
 }
 
+function addView(containerId: string, suffix: string) {
+  const id = `${containerId}.${suffix}`
+  disposables.push(
+    ViewRegistry.registerView({ id, name: suffix, containerId, componentKey: id, order: 2 }),
+  )
+  return id
+}
+
 function dataTransfer(): { dataTransfer: { types: string[]; dropEffect: string } } {
   return { dataTransfer: { types: [VIEW_DRAG_MIME], dropEffect: '' } }
 }
@@ -166,6 +174,53 @@ describe('PaneCompositePart — location drop target', () => {
 
     expect(viewDescriptorService.getViewContainerLocation(containerId)).toBe(
       ViewContainerLocation.SideBar,
+    )
+  })
+
+  it('splits a view sharing its container into its own container from the tab strip', () => {
+    const containerId = registerContainer(ViewContainerLocation.SecondarySideBar, 'Sessions')
+    const mcpId = addView(containerId, 'mcp')
+    const { viewDescriptorService } = setup(secondarySideBarConfig)
+
+    const tabStrip = screen.getByRole('tablist')
+    viewDragData.set({ kind: 'view', id: mcpId })
+    fireEvent.dragOver(tabStrip, dataTransfer())
+    fireEvent.drop(tabStrip, dataTransfer())
+
+    const newContainer = viewDescriptorService.getViewContainerByViewId(mcpId)?.id
+    expect(newContainer).not.toBe(containerId)
+    expect(viewDescriptorService.getViewLocationById(mcpId)).toBe(
+      ViewContainerLocation.SecondarySideBar,
+    )
+    expect(
+      screen.getByTestId('part-secondarysidebar').getAttribute('data-active-view-container'),
+    ).toBe(newContainer)
+  })
+
+  it('does not split a view dropped onto its own container body', () => {
+    const containerId = registerContainer(ViewContainerLocation.SecondarySideBar, 'Sessions')
+    const mcpId = addView(containerId, 'mcp')
+    const { viewDescriptorService } = setup(secondarySideBarConfig)
+
+    const body = document.querySelector(`[data-container-drop="${containerId}"]`)!
+    viewDragData.set({ kind: 'view', id: mcpId })
+    fireEvent.dragOver(body, dataTransfer())
+    fireEvent.drop(body, dataTransfer())
+
+    expect(viewDescriptorService.getViewContainerByViewId(mcpId)?.id).toBe(containerId)
+  })
+
+  it('does not regenerate the container of a sole view dropped on the tab strip', () => {
+    const containerId = registerContainer(ViewContainerLocation.SecondarySideBar, 'Sessions')
+    const { viewDescriptorService } = setup(secondarySideBarConfig)
+
+    const tabStrip = screen.getByRole('tablist')
+    viewDragData.set({ kind: 'view', id: `${containerId}.main` })
+    fireEvent.dragOver(tabStrip, dataTransfer())
+    fireEvent.drop(tabStrip, dataTransfer())
+
+    expect(viewDescriptorService.getViewContainerByViewId(`${containerId}.main`)?.id).toBe(
+      containerId,
     )
   })
 })

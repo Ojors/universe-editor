@@ -59,16 +59,26 @@ export function PaneCompositePart({ part, config }: Props) {
     dragContainsView(e.dataTransfer) ? viewDragData.get() : undefined
 
   // Already homed here: moving it onto its own location is a no-op, so don't
-  // claim the drop (or paint the highlight) for it.
-  const payloadLivesHere = (payload: ViewDragPayload): boolean =>
-    payload.kind === 'container'
-      ? viewDescriptors.getViewContainerLocation(payload.id) === config.location
-      : viewDescriptors.getViewLocationById(payload.id) === config.location
+  // claim the drop (or paint the highlight) for it. The exception is a view
+  // sharing its container, dropped outside a container body (tab strip, header
+  // toolbar): that splits it out into a container of its own, like dropping on
+  // the ActivityBar's empty area does for the Primary Side Bar.
+  const payloadLivesHere = (payload: ViewDragPayload, e: DragEvent): boolean => {
+    if (payload.kind === 'container') {
+      return viewDescriptors.getViewContainerLocation(payload.id) === config.location
+    }
+    if (viewDescriptors.getViewLocationById(payload.id) !== config.location) return false
+    const home = viewDescriptors.getViewContainerByViewId(payload.id)
+    const shared = home !== undefined && viewDescriptors.getViewsByContainer(home.id).length > 1
+    const overContainerBody =
+      e.target instanceof Element && e.target.closest('[data-container-drop]') !== null
+    return !shared || overContainerBody
+  }
 
   const onLocationDragOver = (e: DragEvent) => {
     // A nested target (tab / view pane / merge zone) already accepted this drag.
     const payload = e.defaultPrevented ? undefined : dropPayload(e)
-    if (!payload || payloadLivesHere(payload)) {
+    if (!payload || payloadLivesHere(payload, e)) {
       setLocationDropActive(false)
       return
     }
@@ -82,7 +92,7 @@ export function PaneCompositePart({ part, config }: Props) {
     // A nested target (tab / view pane / merge zone) already claimed this drop.
     if (e.defaultPrevented) return
     const payload = dropPayload(e)
-    if (!payload || payloadLivesHere(payload)) return
+    if (!payload || payloadLivesHere(payload, e)) return
     e.preventDefault()
     applyViewDrop(viewDescriptors, payload, { kind: 'location', location: config.location })
     // Land on what the user actually dragged: seeding would otherwise pick the
@@ -141,7 +151,10 @@ export function PaneCompositePart({ part, config }: Props) {
 
   const content: ReactNode = !activeContainer ? (
     emptyBody
-  ) : config.content === 'stack' ? (
+  ) : config.content === 'stack' || views.length > 1 ? (
+    // Tiles stack every view at full height, so a container that gained a
+    // second view (e.g. Terminal merged into Output) would hide all but the
+    // first: multi-view containers need the collapsible pane stack.
     <div className={styles['views']}>
       <ViewPaneContainer
         containerId={activeContainer.id}
