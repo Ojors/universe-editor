@@ -2,8 +2,8 @@
  *  Vim multi-cursor (@p1).
  *
  *  Guards the boundary between Monaco's native multi-selection and the Vim core:
- *  `gb` adds the next match, native chords (`Ctrl+Shift+L`, `Ctrl+Alt+Down`) are
- *  left to the editor in Normal but swallowed in Visual, `Ctrl+D` stays Vim's
+ *  `gb` adds the next match, native chords (`Ctrl+Shift+L`, the add-cursor chord)
+ *  are left to the editor in Normal but swallowed in Visual, `Ctrl+D` stays Vim's
  *  half-page unless the setting opts in, and one Normal command edits every
  *  cursor in a single undo group.
  *--------------------------------------------------------------------------------------------*/
@@ -22,6 +22,17 @@ import {
 
 const selectionCount = (page: Page) =>
   page.evaluate(() => window.__E2E__!.getActiveEditorSelectionCount())
+
+/**
+ * Monaco binds Add Cursor Below to Shift+Alt+Down on Linux (Ctrl+Alt+Down is the
+ * Windows primary, Cmd+Alt+Down the macOS one), so the native chord is per-platform.
+ */
+const addCursorBelowKey =
+  process.platform === 'linux'
+    ? 'Shift+Alt+ArrowDown'
+    : process.platform === 'darwin'
+      ? 'Meta+Alt+ArrowDown'
+      : 'Control+Alt+ArrowDown'
 
 test.describe('vim multi-cursor', () => {
   test.beforeEach(async ({ workbench }) => {
@@ -62,7 +73,7 @@ test.describe('vim multi-cursor', () => {
     await expect.poll(() => text(page)).toBe('foo foo foo\n')
   })
 
-  test('Ctrl+Alt+Down adds a cursor; j and x act on every cursor @p1', async ({
+  test('the native add-cursor chord adds a cursor; j and x act on every cursor @p1', async ({
     page,
     workbench,
   }) => {
@@ -72,7 +83,7 @@ test.describe('vim multi-cursor', () => {
     await expect.poll(() => statusText(page)).toBe('NORMAL')
     await page.evaluate(() => window.__E2E__!.setActiveEditorCursor(1, 1))
 
-    await page.keyboard.press('Control+Alt+ArrowDown')
+    await page.keyboard.press(addCursorBelowKey)
     await expect.poll(() => selectionCount(page)).toBe(2)
 
     await page.keyboard.press('j')
@@ -129,6 +140,8 @@ test.describe('vim multi-cursor', () => {
 
     await page.keyboard.press('v')
     await expect.poll(() => statusText(page)).toBe('VISUAL')
+    // Windows' chord: the Visual guard only matches Ctrl+Alt+arrows, and on Linux
+    // Ctrl+Alt+Down is unbound, so this stays the Windows key.
     await page.keyboard.press('Control+Alt+ArrowDown')
     await expect.poll(() => selectionCount(page)).toBe(1)
     await expect.poll(() => statusText(page)).toBe('VISUAL')
