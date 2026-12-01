@@ -16,6 +16,8 @@
 
 **崩溃恢复链**：utility process exit → 重启 → 按 desired state 重放订阅 → `onDidRestart`（`fileWatcherMainService.ts:192` 透传 → ProxyChannel 桥到 renderer）→ `ExplorerTreeService` 的 `onDidRestart` 订阅重同步可见展开层，其余已缓存目录标 stale（展开时再读），补上崩溃窗口内漏掉的 fs 事件。
 
+**订阅挂起与恢复**（`WatcherProcessClient`）：单条订阅遇到可恢复的路径错误时不当作永久失败——subscribe ack 的 `ENOENT` / `ENOTDIR`、运行期 `watch-error` 携带这两类错误、或事件流中出现根目录自身的 `delete`，都会保留 desired、中止该 id 的订阅（不 reject 调用方），并用 `fs.watchFile` 每 5s 轮询根目录（`watcherRecoveryPoller.ts`，判定存在且 `isDirectory()`，同时覆盖 `ENOTDIR`）。调用方 `watch()` 的 Promise 在挂起期间保持 pending；根恢复后 same-id 重订，成功后 fire `onDidRestart` 让 Explorer 重扫。挂起期间 host 再崩溃时，replay 跳过挂起 id，由轮询独立恢复；`unwatch` / `dispose` / 崩溃熔断会 reject 挂起的 Promise 并停掉轮询。挂起中的同 id 再次 `watch()`：同一目录只并入等待（不制造订阅风暴），换目录则立即尝试新目标。轮询器可通过 `WatcherProcessClientOptions.createRecoveryPoller` 注入，单测不依赖真实计时器。
+
 `WatcherHost` 还**显式固定 parcel backend**（`PARCEL_BACKEND`：win32=windows / darwin=fs-events / linux=inotify）：默认 backend 在 Windows 上会先 shell 出 `watchman` 探测（每次重订阅都打印一句 `'watchman' is not recognized`）再回落，点名 backend 直接跳过。
 
 ## 崩溃证据链（2026-07-29）
@@ -49,7 +51,7 @@ minidump 的手工解析方法（node 脚本走 header → streams → Exception
 ## 测试策略
 
 - Windows 原生层：`pnpm --filter @universe-editor/parcel-watcher-win32 build` 后运行同包的 `test`；测试子进程先验证补丁身份，再检查事件、取消、快速重订阅和资源归零。缺少修复制品时测试失败。
-- client 层：`FakeTransport` + fake timers 测熔断 / 重放 / ack 匹配（`packages/node-services/src/watcher/__tests__/`）。
+- client 层：`FakeTransport` + fake timers 测熔断 / 重放 / ack 匹配；`FakeRecoveryPoller` 注入测挂起→恢复→重订、unwatch/dispose 清理、运行期 `watch-error` 与根 `delete` 触发挂起（`packages/node-services/src/watcher/__tests__/`）。
 - per-window 编排层：stub client + 受控事件 + fake timers 测合批窗口与路径去重；不要对真实 `fs.writeFile` 断言批次数上限，CI 负载会让写入与 native 事件投递跨越多个窗口。
 - 集成层：in-memory transport 跑**真 parcel**，含 `simulateCrash` 端到端用例（`apps/editor/src/main/services/fileWatcher/__tests__/fileWatcherMainService.test.ts:533-536`）；testing/ 下另有 `inMemoryWatcherTransport.ts` / `stubWatcherProcessClient.ts` 供上层复用。
 - 真实进程链（fork 失败、真崩溃、退出码）只由 e2e 覆盖；`@serial` 相关约定见 `apps/editor/e2e/CLAUDE.md` 与上述案例 12/16/26/44。
