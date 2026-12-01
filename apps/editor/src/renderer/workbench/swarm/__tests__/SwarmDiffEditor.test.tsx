@@ -16,6 +16,8 @@ interface DiffEditorStub {
 const monacoTestState = vi.hoisted(() => ({
   diffEditors: [] as DiffEditorStub[],
   createModelCalls: 0,
+  // Mirrors Monaco's ModelService: one live model per MODEL_ID (uri.toString()).
+  liveModelUris: new Set<string>(),
 }))
 
 vi.mock('../../editor/monaco/MonacoLoader.js', () => {
@@ -26,6 +28,7 @@ vi.mock('../../editor/monaco/MonacoLoader.js', () => {
   }
 
   function makeModel(text: string, uri: unknown) {
+    const key = (uri as { toString(): string }).toString()
     return {
       uri,
       value: text,
@@ -35,7 +38,9 @@ vi.mock('../../editor/monaco/MonacoLoader.js', () => {
       setValue(next: string) {
         this.value = next
       },
-      dispose: () => {},
+      dispose: () => {
+        monacoTestState.liveModelUris.delete(key)
+      },
     }
   }
 
@@ -95,6 +100,11 @@ vi.mock('../../editor/monaco/MonacoLoader.js', () => {
     editor: {
       EditorOption: EDITOR_OPTION,
       createModel: (text: string, _language: string, uri: unknown) => {
+        const key = (uri as { toString(): string }).toString()
+        if (monacoTestState.liveModelUris.has(key)) {
+          throw new Error('ModelService: Cannot add model because it already exists!')
+        }
+        monacoTestState.liveModelUris.add(key)
         monacoTestState.createModelCalls++
         return makeModel(text, uri)
       },
@@ -208,10 +218,10 @@ function createGroup(id: number) {
   }
 }
 
-function createInput() {
+function createInput(reviewId = '1001') {
   return new SwarmDiffEditorInput(
     {
-      reviewId: '1001',
+      reviewId,
       depotFile: '//depot/src/a.ts',
       displayPath: 'depot/src/a.ts',
       localPath: 'C:/workspace/src/a.ts',
@@ -222,6 +232,14 @@ function createInput() {
     'after\n',
     {} as IFileService,
   )
+}
+
+function modelUrisOf(editor: DiffEditorStub): [string, string] {
+  const model = editor.model as {
+    original: { uri: { toString(): string } }
+    modified: { uri: { toString(): string } }
+  }
+  return [model.original.uri.toString(), model.modified.uri.toString()]
 }
 
 async function waitForDiffEditor(): Promise<DiffEditorStub> {
@@ -239,6 +257,7 @@ afterEach(() => {
   _resetDiffModelCacheForTests()
   monacoTestState.diffEditors.length = 0
   monacoTestState.createModelCalls = 0
+  monacoTestState.liveModelUris.clear()
 })
 
 describe('SwarmDiffEditor', () => {
@@ -395,6 +414,45 @@ describe('SwarmDiffEditor', () => {
     })
     expect(modelUris[0]?.[0]).not.toBe(modelUris[1]?.[0])
     expect(modelUris[0]?.[1]).not.toBe(modelUris[1]?.[1])
+  })
+
+  it('does not collide with a cached pair when the input swaps in place', async () => {
+    // One group slot, same display path, different identity — e.g. the Changes
+    // sidebar opening the same file from another review / version. EditorGroupView
+    // reuses this component (swarmDiff is not keyed-remounted), so only `input`
+    // changes: the outgoing pair moves to diffModelCache but stays live in Monaco.
+    const first = createInput('1001')
+    const second = createInput('1002')
+    expect(second.id).not.toBe(first.id)
+    expect(second.fileUri.toString()).toBe(first.fileUri.toString())
+
+    const services = createInstantiationService()
+    const group = { id: 22 }
+    const ui = (input: SwarmDiffEditorInput) => (
+      <ServicesContext.Provider value={services}>
+        <EditorGroupContext.Provider value={group as never}>
+          <SwarmDiffEditor input={input} />
+        </EditorGroupContext.Provider>
+      </ServicesContext.Provider>
+    )
+
+    const result = render(ui(first))
+    const firstEditor = await waitForDiffEditor()
+    const firstUris = modelUrisOf(firstEditor)
+
+    // Pre-fix the same per-mount qualifier recreated firstUris while the old pair
+    // was still alive in the LRU, so this createModel threw
+    // "ModelService: Cannot add model because it already exists!".
+    result.rerender(ui(second))
+    await vi.waitFor(() => expect(monacoTestState.diffEditors.at(1)?.model).toBeTruthy())
+
+    const secondEditor = monacoTestState.diffEditors[1]
+    if (!secondEditor) throw new Error('Second diff editor was not created')
+    const secondUris = modelUrisOf(secondEditor)
+    expect(monacoTestState.createModelCalls).toBe(4)
+    expect(secondUris[0]).not.toBe(firstUris[0])
+    expect(secondUris[1]).not.toBe(firstUris[1])
+    expect(monacoTestState.liveModelUris.size).toBe(4)
   })
 
   it('does not attach Vim without the optional Vim services', async () => {

@@ -54,9 +54,15 @@ import {
 } from '../../services/configuration/fontDefaults.js'
 import styles from './DiffEditor.module.css'
 
-// Per-mount monotonically increasing id, used to qualify this instance's diff
-// model URIs so the same input mounted in two groups never collides on one URI.
-let nextDiffEditorInstanceId = 0
+// Monotonically increasing id allocated for every NEWLY CREATED diff model pair,
+// used to qualify its two model URIs. Allocate per creation, not per mount: this
+// component is reused across input swaps (EditorGroupView has no key for `diff`),
+// and the outgoing pair stays alive in diffModelCache. Two cross-file diffs of the
+// same left resource (A↔B then A↔C) have different input ids but the same
+// originalUri, so a per-mount qualifier would recreate a live URI and throw
+// "Cannot add model because it already exists!". Per-creation also keeps two live
+// mounts in different groups distinct, and costs nothing on cache hits.
+let nextDiffEditorModelQualifier = 0
 
 function getEditorFontOptions(
   configService: IConfigurationService,
@@ -89,7 +95,6 @@ export function DiffEditor({ input }: { input: IEditorInput }) {
   const originalModelRef = useRef<monaco.editor.ITextModel | null>(null)
   const modifiedModelRef = useRef<monaco.editor.ITextModel | null>(null)
   const diffLanguageRef = useRef<string>('plaintext')
-  const instanceQualifierRef = useRef(`d${nextDiffEditorInstanceId++}`)
   // Whether the currently-mounted modified model is the editable shared model
   // (true) or a read-only snapshot (false). Lets the content-refresh handler skip
   // the modified side when a liveModified flip rebuilds the models.
@@ -201,7 +206,6 @@ export function DiffEditor({ input }: { input: IEditorInput }) {
     const language = languageForResource(diffInput.originalUri)
     const modifiedLanguage = languageForResource(diffInput.modifiedUri)
     diffLanguageRef.current = modifiedLanguage
-    const qualifier = instanceQualifierRef.current
 
     let originalModel: monaco.editor.ITextModel
     let modifiedModel: monaco.editor.ITextModel
@@ -209,6 +213,7 @@ export function DiffEditor({ input }: { input: IEditorInput }) {
       // Editable: the modified side IS the file's shared model. Drop any cached
       // snapshot pair so a flip back to read-only rebuilds fresh snapshot models.
       discardDiffModels(diffInput.id)
+      const qualifier = `d${nextDiffEditorModelQualifier++}`
       originalModel = monacoNs.editor.createModel(
         diffInput.originalContent,
         language,
@@ -224,6 +229,9 @@ export function DiffEditor({ input }: { input: IEditorInput }) {
         originalText: diffInput.originalContent,
         modifiedText: diffInput.modifiedContent,
       })
+      // Fresh qualifier per build: the outgoing input's pair may still be live in
+      // diffModelCache under a different id but the same originalUri.
+      const qualifier = `d${nextDiffEditorModelQualifier++}`
       originalModel =
         cached?.original ??
         monacoNs.editor.createModel(

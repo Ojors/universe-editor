@@ -49,11 +49,16 @@ import styles from './SwarmDiffEditor.module.css'
 /** When off (default) the diff shows code only — no inline comment threads / affordance. */
 const INLINE_COMMENTS_CONFIG_KEY = 'perforce.swarm.inlineComments.enabled'
 
-// Per-mount monotonically increasing id, used to qualify this instance's diff
-// model URIs so the same input mounted in two groups never collides on one URI.
-// `diffInput.id` alone is NOT enough: side-open / new-window clones the tab, and
-// the second live mount's createModel would throw "already exists".
-let nextSwarmDiffEditorInstanceId = 0
+// Monotonically increasing id allocated for every NEWLY CREATED diff model pair,
+// used to qualify its two model URIs. Allocate per creation, not per mount: one
+// SwarmDiffEditor instance is reused when the group swaps swarm diff tabs
+// (EditorGroupView renders <Component input={active} /> without a key), and the
+// outgoing input's pair stays alive in diffModelCache. Both inputs' fileUri is
+// `swarm:/<displayPath>` — review/version identity lives only in input.id — so a
+// per-mount qualifier would make the next createModel reuse a live URI and throw
+// "Cannot add model because it already exists!". Per-creation keeps two live
+// mounts (side-open / new window) distinct and costs nothing on cache hits.
+let nextSwarmDiffModelQualifier = 0
 
 export function SwarmDiffEditor({ input }: { input: IEditorInput }) {
   const diffInput = input as SwarmDiffEditorInput
@@ -71,7 +76,6 @@ export function SwarmDiffEditor({ input }: { input: IEditorInput }) {
   const originalModelRef = useRef<monaco.editor.ITextModel | null>(null)
   const modifiedModelRef = useRef<monaco.editor.ITextModel | null>(null)
   const controllerRef = useRef<SwarmInlineCommentController | null>(null)
-  const instanceQualifierRef = useRef(`s${nextSwarmDiffEditorInstanceId++}`)
   const [monacoNs, setMonacoNs] = useState<typeof monaco | null>(null)
   const [inlineCommentsEnabled, setInlineCommentsEnabled] = useState(
     () => configService.get<boolean>(INLINE_COMMENTS_CONFIG_KEY) ?? false,
@@ -199,9 +203,10 @@ export function SwarmDiffEditor({ input }: { input: IEditorInput }) {
       modified = cached.modified
     } else {
       const language = languageForResource(diffInput.fileUri)
-      // Per-mount qualifier: two live mounts of the same input (side-open, new
-      // window) must not create two models under one URI.
-      const qualifier = instanceQualifierRef.current
+      // Fresh qualifier per build: the outgoing input's pair may still be live in
+      // diffModelCache under its own id, and both inputs' fileUri can be the same
+      // swarm:/<displayPath>.
+      const qualifier = `s${nextSwarmDiffModelQualifier++}`
       const built = recordPerfPhase('swarmDiffEditor.createModels', () => ({
         original: monacoNs.editor.createModel(
           diffInput.originalContent,
