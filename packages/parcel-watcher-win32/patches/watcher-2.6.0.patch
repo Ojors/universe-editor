@@ -1,0 +1,729 @@
+Windows backport for @parcel/watcher 2.6.0 (MIT)
+
+Subscription ownership follows upstream parcel-bundler/watcher#277
+(d09df163078cd54e422c8fbacacbf0359be3f52e), for issue #262. The editor's isolated
+Windows watcher keeps its I/O thread alive when idle to drain cancellations.
+One completion port serializes control and I/O without APC callbacks; the
+Parcel JS wrapper and event classification stay unchanged.
+
+diff --git a/src/Backend.cc b/src/Backend.cc
+index 09a53d54b..2fd2fcf45 100644
+--- a/src/Backend.cc
++++ b/src/Backend.cc
+@@ -41,11 +41,6 @@ std::shared_ptr<Backend> getBackend(std::string backend) {
+       return std::make_shared<WatchmanBackend>();
+     }
+   #endif
+-  #ifdef WINDOWS
+-    if (backend == "windows" || backend == "default") {
+-      return std::make_shared<WindowsBackend>();
+-    }
+-  #endif
+   #ifdef INOTIFY
+     if (backend == "inotify" || backend == "default") {
+       return std::make_shared<InotifyBackend>();
+@@ -69,6 +64,17 @@ std::shared_ptr<Backend> getBackend(std::string backend) {
+ }
+ 
+ std::shared_ptr<Backend> Backend::getShared(std::string backend) {
++  #ifdef WINDOWS
++    if (backend == "windows" || backend == "default") {
++      // The isolated watcher process owns this backend. Keep draining I/O even with zero watchers.
++      static const auto *windows = new std::shared_ptr<Backend>([] {
++        auto result = std::make_shared<WindowsBackend>();
++        result->run();
++        return result;
++      }());
++      return *windows;
++    }
++  #endif
+   auto found = getSharedBackends().find(backend);
+   if (found != getSharedBackends().end()) {
+     return found->second;
+diff --git a/src/Debounce.hh b/src/Debounce.hh
+index a17fdef7b..703f0ae02 100644
+--- a/src/Debounce.hh
++++ b/src/Debounce.hh
+@@ -1,6 +1,7 @@
+ #ifndef DEBOUNCE_H
+ #define DEBOUNCE_H
+ 
++#include <atomic>
+ #include <thread>
+ #include <unordered_map>
+ #include <functional>
+@@ -30,7 +31,7 @@ public:
+   void notify();
+ 
+ private:
+-  bool mRunning;
++  std::atomic<bool> mRunning;
+   std::mutex mMutex;
+   #ifdef __wasm32__
+     int mTimeout;
+diff --git a/src/DirTree.cc b/src/DirTree.cc
+index b7eddd8cd..270f91db4 100644
+--- a/src/DirTree.cc
++++ b/src/DirTree.cc
+@@ -16,15 +16,15 @@ static std::unordered_map<std::string, std::weak_ptr<DirTree>>& dirTreeCache() {
+ 
+ struct DirTreeDeleter {
+   void operator()(DirTree *tree) {
+-    std::lock_guard<std::mutex> lock(mDirCacheMutex());
+-    std::unordered_map<std::string, std::weak_ptr<DirTree>> &cache = dirTreeCache();
+-    cache.erase(tree->root);
+-    delete tree;
+-
+-    // Free up memory.
+-    if (cache.size() == 0) {
+-      cache.rehash(0);
++    {
++      std::lock_guard<std::mutex> lock(mDirCacheMutex());
++      auto &cache = dirTreeCache();
++      auto found = cache.find(tree->root);
++      // A new subscription can replace our expired entry before this deleter runs.
++      if (found != cache.end() && found->second.expired()) cache.erase(found);
++      if (cache.empty()) cache.rehash(0);
+     }
++    delete tree;
+   }
+ };
+ 
+@@ -36,11 +36,10 @@ std::shared_ptr<DirTree> DirTree::getCached(std::string root) {
+   std::shared_ptr<DirTree> tree;
+ 
+   // Use cached tree, or create an empty one.
+-  if (found != cache.end()) {
+-    tree = found->second.lock();
+-  } else {
++  if (found != cache.end()) tree = found->second.lock();
++  if (!tree) {
+     tree = std::shared_ptr<DirTree>(new DirTree(root), DirTreeDeleter());
+-    cache.emplace(root, tree);
++    cache.insert_or_assign(root, tree);
+   }
+ 
+   return tree;
+diff --git a/src/Event.hh b/src/Event.hh
+index 8d09712e5..3075bcee8 100644
+--- a/src/Event.hh
++++ b/src/Event.hh
+@@ -8,6 +8,7 @@
+ #include <mutex>
+ #include <map>
+ #include <optional>
++#include <utility>
+ 
+ using namespace Napi;
+ 
+@@ -59,19 +60,17 @@ public:
+ 
+   std::vector<Event> getEvents() {
+     std::lock_guard<std::mutex> l(mMutex);
+-    std::vector<Event> eventsCloneVector;
+-    for(auto it = mEvents.begin(); it != mEvents.end(); ++it) {
+-      if (!(it->second.isCreated && it->second.isDeleted)) {
+-        eventsCloneVector.push_back(it->second);
+-      }
+-    }
+-    return eventsCloneVector;
++    return collectEvents();
+   }
+ 
+-  void clear() {
++  std::pair<std::string, std::vector<Event>> takeEvents() {
++    // Do not clear events queued by the I/O thread after taking this batch.
+     std::lock_guard<std::mutex> l(mMutex);
++    auto events = collectEvents();
++    auto error = mError.value_or("");
+     mEvents.clear();
+     mError.reset();
++    return {std::move(error), std::move(events)};
+   }
+ 
+   void error(std::string err) {
+@@ -95,6 +94,15 @@ private:
+   mutable std::mutex mMutex;
+   std::map<std::string, Event> mEvents;
+   std::optional<std::string> mError;
++
++  std::vector<Event> collectEvents() {
++    std::vector<Event> events;
++    for (auto &entry : mEvents) {
++      if (!(entry.second.isCreated && entry.second.isDeleted)) events.push_back(entry.second);
++    }
++    return events;
++  }
++
+   Event *internalUpdate(std::string path) {
+     auto found = mEvents.find(path);
+     if (found == mEvents.end()) {
+diff --git a/src/PromiseRunner.hh b/src/PromiseRunner.hh
+index 4ca3bb66c..8dade58ed 100644
+--- a/src/PromiseRunner.hh
++++ b/src/PromiseRunner.hh
+@@ -93,7 +93,10 @@ private:
+     deferred.Resolve(result);
+   }
+ 
++  virtual void onFailed() {}
++
+   void onError(const Error &e) {
++    onFailed();
+     deferred.Reject(e.Value());
+   }
+ };
+diff --git a/src/Watcher.cc b/src/Watcher.cc
+index a58ff3722..8f26d3be7 100644
+--- a/src/Watcher.cc
++++ b/src/Watcher.cc
+@@ -21,29 +21,41 @@ static std::unordered_set<WatcherRef , WatcherHash, WatcherCompare>& getSharedWa
+   return *sharedWatchers;
+ }
+ 
++#ifdef WINDOWS
++static std::mutex& sharedWatchersMutex() {
++  static auto *mutex = new std::mutex();
++  return *mutex;
++}
++#endif
++
+ WatcherRef Watcher::getShared(std::string dir, std::unordered_set<std::string> ignorePaths, std::unordered_set<Glob> ignoreGlobs) {
+   WatcherRef watcher = std::make_shared<Watcher>(dir, ignorePaths, ignoreGlobs);
+-  auto found = getSharedWatchers().find(watcher);
+-  if (found != getSharedWatchers().end()) {
+-    return *found;
++  auto match = watcher;
++  {
++    #ifdef WINDOWS
++      std::lock_guard<std::mutex> lock(sharedWatchersMutex());
++    #endif
++    auto found = getSharedWatchers().find(watcher);
++    if (found != getSharedWatchers().end()) {
++      match = *found;
++    } else {
++      getSharedWatchers().insert(watcher);
++    }
+   }
+-
+-  getSharedWatchers().insert(watcher);
+-  return watcher;
++  return match;
+ }
+ 
+ void removeShared(Watcher *watcher) {
+-  for (auto it = getSharedWatchers().begin(); it != getSharedWatchers().end(); it++) {
++  #ifdef WINDOWS
++    std::lock_guard<std::mutex> lock(sharedWatchersMutex());
++  #endif
++  for (auto it = getSharedWatchers().begin(); it != getSharedWatchers().end(); ++it) {
+     if (it->get() == watcher) {
+       getSharedWatchers().erase(it);
+       break;
+     }
+   }
+-
+-  // Free up memory.
+-  if (getSharedWatchers().size() == 0) {
+-    getSharedWatchers().rehash(0);
+-  }
++  if (getSharedWatchers().empty()) getSharedWatchers().rehash(0);
+ }
+ 
+ Watcher::Watcher(std::string dir, std::unordered_set<std::string> ignorePaths, std::unordered_set<Glob> ignoreGlobs)
+@@ -69,7 +81,7 @@ void Watcher::notify() {
+   std::unique_lock<std::mutex> lk(mMutex);
+   mCond.notify_all();
+ 
+-  if (mCallbacks.size() > 0 && mEvents.size() > 0) {
++  if (mCallbacks.size() > 0 && (mEvents.size() > 0 || mEvents.hasError())) {
+     // We must release our lock before calling into the debouncer
+     // to avoid a deadlock: the debouncer thread itself will require
+     // our lock from its thread when calling into `triggerCallbacks`
+@@ -124,9 +136,7 @@ void Watcher::notifyError(std::exception &err) {
+ void Watcher::triggerCallbacks() {
+   std::unique_lock<std::mutex> lk(mMutex);
+   if (mCallbacks.size() > 0 && (mEvents.size() > 0 || mEvents.hasError())) {
+-    auto error = mEvents.getError();
+-    auto events = mEvents.getEvents();
+-    mEvents.clear();
++    auto [error, events] = mEvents.takeEvents();
+ 
+     for (auto it = mCallbacks.begin(); it != mCallbacks.end(); it++) {
+       it->tsfn.BlockingCall(new CallbackData(error, events), callJSFunction);
+diff --git a/src/binding.cc b/src/binding.cc
+index 057b61b83..6cddf7930 100644
+--- a/src/binding.cc
++++ b/src/binding.cc
+@@ -7,6 +7,9 @@
+ #include "Backend.hh"
+ #include "Watcher.hh"
+ #include "PromiseRunner.hh"
++#ifdef WINDOWS
++#include "windows/WindowsBackend.hh"
++#endif
+ 
+ using namespace Napi;
+ 
+@@ -172,7 +175,8 @@ public:
+     );
+ 
+     backend = getBackend(env, opts);
+-    watcher->watch(fn.As<Function>());
++    auto function = fn.As<Function>();
++    if (watcher->watch(function)) callback = Persistent(function);
+   }
+ 
+ private:
+@@ -181,12 +185,12 @@ private:
+   FunctionReference callback;
+ 
+   void execute() override {
+-    try {
+-      backend->watch(watcher);
+-    } catch (std::exception&) {
+-      watcher->destroy();
+-      throw;
+-    }
++    backend->watch(watcher);
++  }
++
++  void onFailed() override {
++    // N-API callback references must be released on the JavaScript thread.
++    if (!callback.IsEmpty()) watcher->unwatch(callback.Value());
+   }
+ };
+ 
+@@ -246,6 +250,10 @@ Value unsubscribe(const CallbackInfo& info) {
+ }
+ 
+ Object Init(Env env, Object exports) {
++  #ifdef WINDOWS
++    exports.Set("universeWindowsWatcher", Number::New(env, 1));
++    exports.Set("universeWatcherResources", Function::New(env, WindowsBackend::resources));
++  #endif
+   exports.Set(
+     String::New(env, "writeSnapshot"),
+     Function::New(env, writeSnapshot)
+diff --git a/src/windows/WindowsBackend.cc b/src/windows/WindowsBackend.cc
+index eabce1e06..b1c3f271f 100644
+--- a/src/windows/WindowsBackend.cc
++++ b/src/windows/WindowsBackend.cc
+@@ -1,3 +1,8 @@
++#include <atomic>
++#include <cstddef>
++#include <cstdio>
++#include <cstdlib>
++#include <exception>
+ #include <string>
+ #include <stack>
+ #include "../DirTree.hh"
+@@ -52,89 +57,135 @@ void BruteForceBackend::readTree(WatcherRef watcher, std::shared_ptr<DirTree> tr
+   }
+ }
+ 
+-void WindowsBackend::start() {
+-  mRunning = true;
+-  notifyStarted();
++namespace {
++std::atomic<unsigned> liveSubscriptions{0};
++std::atomic<unsigned> openDirectories{0};
++std::atomic<unsigned> pendingReads{0};
++}
+ 
+-  while (mRunning) {
+-    SleepEx(INFINITE, true);
+-  }
++class Subscription;
++
++WindowsBackend::WindowsBackend()
++    : mCompletionPort(CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1)) {
++  if (mCompletionPort == nullptr) throw std::runtime_error("Could not create the watcher completion port");
+ }
+ 
+ WindowsBackend::~WindowsBackend() {
+-  // Mark as stopped, and queue a noop function in the thread to break the loop
+-  mRunning = false;
+-  QueueUserAPC([](__in ULONG_PTR) {}, mThread.native_handle(), (ULONG_PTR)this);
++  CloseHandle(mCompletionPort);
+ }
+ 
+-class Subscription: public WatcherState {
+-public:
+-  Subscription(WindowsBackend *backend, WatcherRef watcher, std::shared_ptr<DirTree> tree) {
+-    mRunning = true;
+-    mBackend = backend;
+-    mWatcher = watcher;
+-    mTree = tree;
+-    ZeroMemory(&mOverlapped, sizeof(OVERLAPPED));
+-    mOverlapped.hEvent = this;
+-    mReadBuffer.resize(DEFAULT_BUF_SIZE);
+-    mWriteBuffer.resize(DEFAULT_BUF_SIZE);
+-
+-    mDirectoryHandle = CreateFileW(
+-      utf8ToUtf16(watcher->mDir).data(),
+-      FILE_LIST_DIRECTORY,
+-      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+-      NULL,
+-      OPEN_EXISTING,
+-      FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
+-      NULL
+-    );
+-
+-    if (mDirectoryHandle == INVALID_HANDLE_VALUE) {
+-      throw WatcherError("Invalid handle", mWatcher);
+-    }
+-
+-    // Ensure that the path is a directory
+-    BY_HANDLE_FILE_INFORMATION info;
+-    bool success = GetFileInformationByHandle(
+-      mDirectoryHandle,
+-      &info
+-    );
++void WindowsBackend::enqueue(std::function<void()> command) {
++  std::lock_guard<std::mutex> lock(mCommandsMutex);
++  mCommands.push_back(std::move(command));
++  if (mCommands.size() == 1 && !PostQueuedCompletionStatus(mCompletionPort, 0, 0, nullptr)) {
++    std::fprintf(stderr, "[parcel-watcher] failed to wake the I/O thread: %lu\n", GetLastError());
++    std::abort();
++  }
++}
+ 
+-    if (!success) {
+-      throw WatcherError("Could not get file information", mWatcher);
+-    }
++Napi::Value WindowsBackend::resources(const Napi::CallbackInfo &info) {
++  auto value = Napi::Object::New(info.Env());
++  value.Set("subscriptions", liveSubscriptions.load());
++  value.Set("directories", openDirectories.load());
++  value.Set("reads", pendingReads.load());
++  return value;
++}
+ 
+-    if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+-      throw WatcherError("Not a directory", mWatcher);
+-    }
++class Subscription: public WatcherState, public std::enable_shared_from_this<Subscription> {
++public:
++  Subscription(WatcherRef watcher, std::shared_ptr<DirTree> tree)
++      : mWatcher(std::move(watcher)), mTree(std::move(tree)) {
++    ++liveSubscriptions;
+   }
+ 
+-  virtual ~Subscription() {
+-    stop();
++  ~Subscription() override {
++    --liveSubscriptions;
+   }
+ 
+-  void run() {
++  void run(HANDLE port) {
+     try {
++      mReadBuffer.resize(DEFAULT_BUF_SIZE);
++      mWriteBuffer.resize(DEFAULT_BUF_SIZE);
++      mDirectoryHandle = CreateFileW(
++        utf8ToUtf16(mWatcher->mDir).data(),
++        FILE_LIST_DIRECTORY,
++        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
++        NULL,
++        OPEN_EXISTING,
++        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED,
++        NULL
++      );
++      if (mDirectoryHandle == INVALID_HANDLE_VALUE) throw WatcherError("Invalid handle", mWatcher);
++      ++openDirectories;
++
++      BY_HANDLE_FILE_INFORMATION info;
++      if (!GetFileInformationByHandle(mDirectoryHandle, &info)) {
++        throw WatcherError("Could not get file information", mWatcher);
++      }
++      if (!(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
++        throw WatcherError("Not a directory", mWatcher);
++      }
++      if (!CreateIoCompletionPort(mDirectoryHandle, port, reinterpret_cast<ULONG_PTR>(this), 0)) {
++        throw WatcherError("Could not associate the directory with the completion port", mWatcher);
++      }
+       poll();
+-    } catch (WatcherError &err) {
+-      mBackend->handleWatcherError(err);
++    } catch (...) {
++      stop();
++      mStartError = std::current_exception();
+     }
++    mStarted.notify();
++  }
++
++  void waitUntilStarted() {
++    mStarted.wait();
++    if (mStartError) std::rethrow_exception(mStartError);
+   }
+ 
+   void stop() {
+-    if (mRunning) {
+-      mRunning = false;
+-      CancelIo(mDirectoryHandle);
+-      CloseHandle(mDirectoryHandle);
++    if (mStopping) return;
++    mStopping = true;
++    if (mReadOwner) {
++      // Cancellation still delivers a completion. Close only after it has drained.
++      CancelIoEx(mDirectoryHandle, &mOverlapped);
++    } else {
++      close();
+     }
+   }
+ 
+-  void poll() {
+-    if (!mRunning) {
++  void complete(DWORD errorCode, DWORD numBytes) {
++    // Transfer ownership of this read before processEvents issues another one.
++    auto self = std::move(mReadOwner);
++    --pendingReads;
++    if (mStopping) {
++      close();
+       return;
+     }
++    try {
++      processEvents(errorCode, numBytes);
++    } catch (const std::exception &err) {
++      stop();
++      mWatcher->mEvents.error(err.what());
++      mWatcher->notify();
++    }
++  }
++
++private:
++  void close() {
++    if (mDirectoryHandle == INVALID_HANDLE_VALUE) return;
++    CloseHandle(mDirectoryHandle);
++    mDirectoryHandle = INVALID_HANDLE_VALUE;
++    --openDirectories;
++  }
+ 
+-    // Asynchronously wait for changes.
++  void useNetworkBuffers() {
++    mReadBuffer.resize(NETWORK_BUF_SIZE);
++    mWriteBuffer.resize(NETWORK_BUF_SIZE);
++  }
++
++  void poll() {
++    mOverlapped = {};
++    mReadOwner = shared_from_this();
++    ++pendingReads;
+     int success = ReadDirectoryChangesW(
+       mDirectoryHandle,
+       mWriteBuffer.data(),
+@@ -142,39 +193,36 @@ public:
+       TRUE, // recursive
+       FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_ATTRIBUTES
+         | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
+-      NULL,
++      nullptr,
+       &mOverlapped,
+-      [](DWORD errorCode, DWORD numBytes, LPOVERLAPPED overlapped) {
+-        auto subscription = reinterpret_cast<Subscription *>(overlapped->hEvent);
+-        try {
+-          subscription->processEvents(errorCode);
+-        } catch (WatcherError &err) {
+-          subscription->mBackend->handleWatcherError(err);
+-        }
+-      }
++      nullptr
+     );
+-
+-    if (!success) {
+-      throw WatcherError("Failed to read changes", mWatcher);
+-    }
+-  }
+-
+-  void processEvents(DWORD errorCode) {
+-    if (!mRunning) {
++    if (success) return;
++    DWORD error = GetLastError();
++    if (error == ERROR_IO_PENDING) return;
++    --pendingReads;
++    mReadOwner.reset();
++    if (error == ERROR_INVALID_PARAMETER && mWriteBuffer.size() > NETWORK_BUF_SIZE) {
++      useNetworkBuffers();
++      poll();
+       return;
+     }
++    throw std::runtime_error("Failed to read changes (Windows error " + std::to_string(error) + ")");
++  }
+ 
++  void processEvents(DWORD errorCode, DWORD numBytes) {
+     switch (errorCode) {
+       case ERROR_OPERATION_ABORTED:
+-        return;
++        throw std::runtime_error("Directory read aborted");
+       case ERROR_INVALID_PARAMETER:
+-        // resize buffers to network size (64kb), and try again
+-        mReadBuffer.resize(NETWORK_BUF_SIZE);
+-        mWriteBuffer.resize(NETWORK_BUF_SIZE);
++        if (mWriteBuffer.size() == NETWORK_BUF_SIZE) {
++          throw std::runtime_error("Invalid directory read parameters");
++        }
++        useNetworkBuffers();
+         poll();
+         return;
+       case ERROR_NOTIFY_ENUM_DIR:
+-        throw WatcherError("Buffer overflow. Some events may have been lost.", mWatcher);
++        throw std::runtime_error("Buffer overflow. Some events may have been lost.");
+       case ERROR_ACCESS_DENIED: {
+         // This can happen if the watched directory is deleted. Check if that is the case,
+         // and if so emit a delete event. Otherwise, fall through to default error case.
+@@ -187,28 +235,37 @@ public:
+           stop();
+           return;
+         }
++        [[fallthrough]];
+       }
+       default:
+         if (errorCode != ERROR_SUCCESS) {
+-          throw WatcherError("Unknown error", mWatcher);
++          throw std::runtime_error("Unknown directory read error");
+         }
+     }
+ 
+-    // Swap read and write buffers, and poll again
++    if (numBytes == 0 || numBytes > mWriteBuffer.size()) {
++      throw std::runtime_error("Buffer overflow. Some events may have been lost.");
++    }
+     std::swap(mWriteBuffer, mReadBuffer);
+     poll();
+ 
+-    // Read change events
+-    BYTE *base = mReadBuffer.data();
+-    while (true) {
+-      PFILE_NOTIFY_INFORMATION info = (PFILE_NOTIFY_INFORMATION)base;
++    constexpr size_t headerSize = offsetof(FILE_NOTIFY_INFORMATION, FileName);
++    size_t offset = 0;
++    for (;;) {
++      const size_t remaining = numBytes - offset;
++      if (remaining < headerSize) throw std::runtime_error("Incomplete directory change event");
++      auto *info = reinterpret_cast<PFILE_NOTIFY_INFORMATION>(mReadBuffer.data() + offset);
++      const size_t nameSize = info->FileNameLength;
++      if (nameSize > remaining - headerSize || nameSize % sizeof(WCHAR) != 0) {
++        throw std::runtime_error("Invalid directory change name");
++      }
+       processEvent(info);
+-
+-      if (info->NextEntryOffset == 0) {
+-        break;
++      const size_t next = info->NextEntryOffset;
++      if (next == 0) break;
++      if (next < headerSize + nameSize || next >= remaining || next % alignof(DWORD) != 0) {
++        throw std::runtime_error("Invalid directory change offset");
+       }
+-
+-      base += info->NextEntryOffset;
++      offset += next;
+     }
+ 
+     mWatcher->notify();
+@@ -249,34 +306,54 @@ public:
+   }
+ 
+ private:
+-  WindowsBackend *mBackend;
+-  std::shared_ptr<Watcher> mWatcher;
++  WatcherRef mWatcher;
+   std::shared_ptr<DirTree> mTree;
+-  bool mRunning;
+-  HANDLE mDirectoryHandle;
++  Signal mStarted;
++  std::exception_ptr mStartError;
++  bool mStopping = false;
++  HANDLE mDirectoryHandle = INVALID_HANDLE_VALUE;
+   std::vector<BYTE> mReadBuffer;
+   std::vector<BYTE> mWriteBuffer;
+-  OVERLAPPED mOverlapped;
++  OVERLAPPED mOverlapped{};
++  std::shared_ptr<Subscription> mReadOwner;
+ };
+ 
+-// This function is called by Backend::watch which takes a lock on mMutex
+-void WindowsBackend::subscribe(WatcherRef watcher) {
+-  // Create a subscription for this watcher
+-  auto sub = std::make_shared<Subscription>(this, watcher, getTree(watcher, false));
+-  watcher->state = sub;
+-
+-  // Queue polling for this subscription in the correct thread.
+-  bool success = QueueUserAPC([](__in ULONG_PTR ptr) {
+-    Subscription *sub = (Subscription *)ptr;
+-    sub->run();
+-  }, mThread.native_handle(), (ULONG_PTR)sub.get());
+-
+-  if (!success) {
+-    throw std::runtime_error("Unable to queue APC");
++void WindowsBackend::start() {
++  notifyStarted();
++  for (;;) {
++    DWORD bytes = 0;
++    ULONG_PTR key = 0;
++    LPOVERLAPPED overlapped = nullptr;
++    BOOL ok = GetQueuedCompletionStatus(mCompletionPort, &bytes, &key, &overlapped, INFINITE);
++    if (overlapped) {
++      reinterpret_cast<Subscription *>(key)->complete(ok ? ERROR_SUCCESS : GetLastError(), bytes);
++      continue;
++    }
++    if (!ok) {
++      std::fprintf(stderr, "[parcel-watcher] completion port failed: %lu\n", GetLastError());
++      std::abort();
++    }
++
++    std::vector<std::function<void()>> commands;
++    {
++      std::lock_guard<std::mutex> lock(mCommandsMutex);
++      commands.swap(mCommands);
++    }
++    for (auto &command : commands) command();
+   }
+ }
+ 
+-// This function is called by Backend::unwatch which takes a lock on mMutex
++// Called with Backend::mMutex held. Startup never acquires it on the I/O thread.
++void WindowsBackend::subscribe(WatcherRef watcher) {
++  auto sub = std::make_shared<Subscription>(watcher, getTree(watcher, false));
++  enqueue([sub, port = mCompletionPort] { sub->run(port); });
++  sub->waitUntilStarted();
++  watcher->state = std::move(sub);
++}
++
+ void WindowsBackend::unsubscribe(WatcherRef watcher) {
+-  watcher->state = nullptr;
++  auto sub = std::static_pointer_cast<Subscription>(watcher->state);
++  if (!sub) return;
++  enqueue([sub] { sub->stop(); });
++  watcher->state.reset();
+ }
+diff --git a/src/windows/WindowsBackend.hh b/src/windows/WindowsBackend.hh
+index d67978282..b5ee29089 100644
+--- a/src/windows/WindowsBackend.hh
++++ b/src/windows/WindowsBackend.hh
+@@ -3,16 +3,23 @@
+ 
+ #include <winsock2.h>
+ #include <windows.h>
++#include <functional>
++#include <vector>
+ #include "../shared/BruteForceBackend.hh"
+ 
+ class WindowsBackend : public BruteForceBackend {
+ public:
++  WindowsBackend();
++  ~WindowsBackend() override;
+   void start() override;
+-  ~WindowsBackend();
+   void subscribe(WatcherRef watcher) override;
+   void unsubscribe(WatcherRef watcher) override;
++  static Napi::Value resources(const Napi::CallbackInfo &info);
+ private:
+-  bool mRunning;
++  void enqueue(std::function<void()> command);
++  HANDLE mCompletionPort;
++  std::mutex mCommandsMutex;
++  std::vector<std::function<void()>> mCommands;
+ };
+ 
+ #endif

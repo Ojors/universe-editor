@@ -7,6 +7,7 @@
 
 import { WatcherHost } from '@universe-editor/node-services'
 import type { WatcherHostRequest } from '@universe-editor/platform'
+import { loadWindowsWatcher } from './windowsWatcherBinding.js'
 
 // `process.parentPort` only exists inside an Electron utility process.
 const parentPort = (
@@ -18,7 +19,12 @@ const parentPort = (
   }
 ).parentPort
 
-const host = new WatcherHost((msg) => parentPort.postMessage(msg))
+const watcher =
+  process.platform === 'win32' && process.arch === 'x64'
+    ? loadWindowsWatcher(process.argv[2] ?? '')
+    : undefined
+if (watcher) console.info('已加载修复版 Windows Parcel Watcher（2.6.0）')
+const host = new WatcherHost((msg) => parentPort.postMessage(msg), watcher)
 
 parentPort.on('message', (e) => {
   void host.handle(e.data as WatcherHostRequest)

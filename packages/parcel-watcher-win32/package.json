@@ -1,0 +1,16 @@
+{
+  "name": "@universe-editor/parcel-watcher-win32",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Windows x64 N-API build of Parcel Watcher with the subscription lifetime fix",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/watcher.test.mjs"
+  },
+  "devDependencies": {
+    "@parcel/watcher": "catalog:",
+    "node-addon-api": "catalog:",
+    "node-gyp": "catalog:"
+  }
+}

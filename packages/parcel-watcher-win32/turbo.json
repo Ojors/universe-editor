@@ -1,0 +1,19 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": false,
+      "inputs": ["patches/**", "scripts/**", "package.json"],
+      "outputs": [
+        "build/Release/watcher.node",
+        "build/Release/watcher.build.json",
+        "build/Release/LICENSE"
+      ]
+    },
+    "test": {
+      "cache": false,
+      "dependsOn": ["build"],
+      "inputs": ["test/**", "patches/**", "scripts/**", "package.json"]
+    }
+  }
+}

@@ -70,7 +70,7 @@ tsc 报错即真错。噪音识别：tsc 与 tsgo 的 DOM lib 有已知差异（
 
 在 `electron-builder.yml` 的 `asarUnpack` 加 `**/node_modules/<pkg>/**`（带子包的原生模块连 `**/node_modules/<pkg>-*/**` 一起加，现有条目可照抄：`@parcel/watcher`、`@vscode/ripgrep`、`@lydell/node-pty`、`@vscode/windows-process-tree`），并保持 `npmRebuild: false`——这些都是 prebuilt N-API，无需重编。
 
-**自编原生 addon（`packages/process-job`）**不走 npm prebuilt：win32 上 `install` 阶段 node-gyp 构建，经 `.runtime-resources` → `resources/process-job/process_job.node` 打包（`runtime-resources.mjs` stage + verify，缺失即失败）；非 win32 跳过。机制见 [process-lifecycle.md](process-lifecycle.md)。
+**自编原生 addon**不走 electron-builder 的 npm rebuild。`packages/process-job` 在 win32 的 `install` 阶段用 node-gyp 构建，经 `.runtime-resources` 打进 `resources/process-job/process_job.node`，见 [process-lifecycle.md](process-lifecycle.md)。`packages/parcel-watcher-win32` 仅在 Windows x64 从锁定的 Parcel 源码构建，`runtime:stage` 将二进制、构建清单及许可证放进 `resources/parcel-watcher/`；暂存和打包后都校验 SHA-256，缺失即失败。构建产物按输入指纹在本机复用，不跨环境复用 Turbo 原生构建缓存。见 [文件监视](file-watcher.md)。
 
 ### 4.3 本机验证
 

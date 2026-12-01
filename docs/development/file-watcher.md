@@ -8,8 +8,8 @@
 
 | 件 | 位置 | 职责 |
 |---|---|---|
-| `WatcherHost` | `packages/node-services/src/watcher/watcherHost.ts` | **唯一碰 `@parcel/watcher` 的代码**；跑在 utility process 里。刻意 transport-agnostic（生产接 `process.parentPort`，集成测试接 in-memory port） |
-| utility process 入口 | `apps/editor/src/main/services/fileWatcher/watcherHostMain.ts` | electron-vite 独立 chunk（`electron.vite.config.ts` 的 `watcherHost` input）；只桥 `parentPort` → `WatcherHost` |
+| `WatcherHost` | `packages/node-services/src/watcher/watcherHost.ts` | 在独立进程中管理 Parcel 订阅，默认使用 npm 后端，也可注入后端；不依赖 Electron |
+| utility process 入口 | `apps/editor/src/main/services/fileWatcher/watcherHostMain.ts` | electron-vite 的 `watcherHost` 入口；Windows x64 加载修复版 addon，再将 `parentPort` 桥接到 `WatcherHost` |
 | `WatcherProcessClient` | `packages/node-services/src/watcher/watcherProcessClient.ts` | app 单例（`IWatcherProcessService`）：**desired-state 重放 + 崩溃 300ms 自动重启 + 60s / 3 次熔断**（`RESTART_DELAY_MS` / `RESTART_WINDOW_MS` / `MAX_RESTARTS`）；Electron-free（transport 注入）故可 node 单测 |
 | transport | `apps/editor/src/main/services/fileWatcher/watcherUtilityTransport.ts` | 唯一 electron-coupled 的一层：`utilityProcess.fork` + pid 角色登记 |
 | per-window 编排 | `.../fileWatcherMainService.ts` | root/exclude dedupe、re-subscribe 合并、event debounce、out-of-workspace 的 `node:fs.watch`（无 native addon，留进程内安全） |
@@ -36,8 +36,19 @@ minidump 的手工解析方法（node 脚本走 header → streams → Exception
 - **`watch()` 等 ack，`setExcludes` 是 fire-and-forget**（`ExplorerTreeService` 依赖 watch 的 ack）。测试里 `await setExcludes(...)` 会被静默窗口**吊住**——别把它当作同步点。
 - `_teardown` 必须**无条件** `client.unwatch`（含 watch 失败、id 从未进 map 的路径）：desired 残留会在下一次崩溃重启时被重放成幽灵订阅（`fileWatcherMainService.ts:1245-1253`）。
 
+## Windows x64 本地修复（2026-12-01）
+
+正式版 0.25.0 的 `universe-editor-file-watcher` 仍会以 `0xC0000005` 退出（Electron 日志中的 `-1073741819`）。三份转储均指向 Parcel 2.6.0 的 `watcher.node`，其中两份在目录变更完成路径读到了已失效的订阅内存。`ReadDirectoryChangesW` 的缓冲和 `OVERLAPPED` 属于订阅；旧实现退订时释放订阅，跨线程调用的 `CancelIo` 不能替代等待 I/O 完成。进程隔离和 500ms 合并继续保留，但不能修复这个生命周期问题。
+
+`packages/parcel-watcher-win32` 记录了基于 [Parcel #277](https://github.com/parcel-bundler/watcher/pull/277) 的补丁，并用 Windows I/O 完成端口串行处理开始、停止和读完成。每个在途读持有订阅引用；`CancelIoEx` 只发起取消，收到完成通知后才关闭句柄和释放缓冲。最后一次退订后，后端线程仍在进程内待命，订阅、目录句柄和未完成读归零。合批时在同一把锁下取走整批事件，避免取出和清空之间丢事件。JS wrapper、事件分类、排除规则和 IPC 不变。
+
+- 开发与 E2E 从仓库构建目录加载；打包从 `resources/parcel-watcher/watcher.node` 加载。只在 watcher 子进程验证原生身份并打印「已加载修复版 Windows Parcel Watcher（2.6.0）」，可在 `fileWatcher.log` 核对；缺失、版本或身份不符时不回退到旧预编译件。构建及封包见 [build-tooling.md](build-tooling.md#4-electron-builder-打包)。
+- 仅覆盖 Windows x64 本地桌面进程。其他平台、架构及远端守护进程仍用对应的 npm 后端，包括 Windows 远端。
+- 只有上游正式版本的 Windows x64 预编译件包含等效生命周期修复，并且同一套原生回归与打包版测试通过后，才移除本地补丁和显式加载链路。
+
 ## 测试策略
 
+- Windows 原生层：`pnpm --filter @universe-editor/parcel-watcher-win32 build` 后运行同包的 `test`；测试子进程先验证补丁身份，再检查事件、取消、快速重订阅和资源归零。缺少修复制品时测试失败。
 - client 层：`FakeTransport` + fake timers 测熔断 / 重放 / ack 匹配（`packages/node-services/src/watcher/__tests__/`）。
 - per-window 编排层：stub client + 受控事件 + fake timers 测合批窗口与路径去重；不要对真实 `fs.writeFile` 断言批次数上限，CI 负载会让写入与 native 事件投递跨越多个窗口。
 - 集成层：in-memory transport 跑**真 parcel**，含 `simulateCrash` 端到端用例（`apps/editor/src/main/services/fileWatcher/__tests__/fileWatcherMainService.test.ts:533-536`）；testing/ 下另有 `inMemoryWatcherTransport.ts` / `stubWatcherProcessClient.ts` 供上层复用。

@@ -6,7 +6,8 @@
  *  WatcherProcessClient and the services above it stay node-testable.
  *--------------------------------------------------------------------------------------------*/
 
-import { utilityProcess } from 'electron'
+import { app, utilityProcess } from 'electron'
+import { join } from 'node:path'
 import { Emitter, type IDisposable, type ILogger } from '@universe-editor/platform'
 import {
   APP_OWNER,
@@ -14,6 +15,7 @@ import {
   type WatcherTransportFactory,
 } from '@universe-editor/node-services'
 import type { WatcherHostRequest, WatcherHostResponse } from '@universe-editor/platform'
+import { resolveFromRepo } from '../../repoPaths.js'
 import { processRoleRegistry } from '../process/processRoleRegistry.js'
 import { processLifecycle } from '../process/processLifecycle.js'
 
@@ -22,7 +24,15 @@ export function createWatcherUtilityTransportFactory(
   logger: ILogger,
 ): WatcherTransportFactory {
   return (): IWatcherTransport => {
-    const child = utilityProcess.fork(entryPath, [], {
+    const args: string[] = []
+    if (process.platform === 'win32' && process.arch === 'x64') {
+      args.push(
+        app.isPackaged
+          ? join(process.resourcesPath, 'parcel-watcher', 'watcher.node')
+          : resolveFromRepo('packages/parcel-watcher-win32/build/Release/watcher.node'),
+      )
+    }
+    const child = utilityProcess.fork(entryPath, args, {
       serviceName: 'universe-editor-file-watcher',
       stdio: 'pipe',
     })
@@ -53,7 +63,7 @@ export function createWatcherUtilityTransportFactory(
     child.once('spawn', registerRole)
     const onMessage = new Emitter<WatcherHostResponse>()
     const onExit = new Emitter<number | undefined>()
-    child.stdout?.on('data', (d: Buffer) => logger.debug(`[watcher-host] ${String(d).trim()}`))
+    child.stdout?.on('data', (d: Buffer) => logger.info(`[watcher-host] ${String(d).trim()}`))
     child.stderr?.on('data', (d: Buffer) => logger.warn(`[watcher-host] ${String(d).trim()}`))
     child.on('message', (msg) => onMessage.fire(msg as WatcherHostResponse))
     child.once('exit', (code) => {

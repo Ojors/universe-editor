@@ -292,6 +292,32 @@ export function requiresProcessJobAddon(platform = process.platform) {
   return platform === 'win32'
 }
 
+const parcelWatcherSource = join(repoRoot, 'packages/parcel-watcher-win32/build/Release')
+const parcelWatcherResource = 'parcel-watcher'
+const parcelWatcherFiles = ['watcher.node', 'watcher.build.json', 'LICENSE']
+
+export function requiresWindowsWatcher(platform = process.platform, arch = process.arch) {
+  return platform === 'win32' && arch === 'x64'
+}
+
+export function verifyWindowsWatcherArtifact(root, expectedRoot = root) {
+  for (const file of parcelWatcherFiles) assertPackagedFile(root, file, 'patched Windows watcher')
+  const identity = readJson(join(root, 'watcher.build.json'))
+  const actualHash = sha256Of(readFileSync(join(root, 'watcher.node')))
+  const expected = expectedRoot === root ? identity : readJson(join(expectedRoot, 'watcher.build.json'))
+  if (
+    identity?.version !== '2.6.0' ||
+    identity.version !== expected?.version ||
+    typeof identity.inputSha256 !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(identity.inputSha256) ||
+    identity.inputSha256 !== expected.inputSha256 ||
+    actualHash !== identity.binarySha256 ||
+    actualHash !== expected.binarySha256
+  ) {
+    fail('patched Windows watcher: version or SHA-256 mismatch')
+  }
+}
+
 function assertPackagedFile(root, relativePath, label) {
   assertExists(join(root, ...relativePath.split('/')), label)
 }
@@ -304,6 +330,7 @@ export function verifySourceRuntimeResources() {
   const notes = releaseNotesSource()
   assertExists(notes.source, notes.label)
   if (requiresProcessJobAddon()) assertExists(PROCESS_JOB_ADDON.source, PROCESS_JOB_ADDON.label)
+  if (requiresWindowsWatcher()) verifyWindowsWatcherArtifact(parcelWatcherSource)
   for (const required of REQUIRED_SOURCE_FILES) {
     assertExists(required.source, required.label)
   }
@@ -332,6 +359,11 @@ export function stageRuntimeResources(stageDir = runtimeResourcesDir) {
   copyPath(join(repoRoot, 'packages/extension-host/dist'), join(stageDir, 'extension-host/dist'))
   if (requiresProcessJobAddon()) {
     copyPath(PROCESS_JOB_ADDON.source, join(stageDir, PROCESS_JOB_ADDON.packaged))
+  }
+  if (requiresWindowsWatcher()) {
+    for (const file of parcelWatcherFiles) {
+      copyPath(join(parcelWatcherSource, file), join(stageDir, parcelWatcherResource, file))
+    }
   }
   // The TS/JS language server is a prebuilt third-party CLI that needs its own
   // node_modules at runtime (typescript-language-server + tsserver). Stage the
@@ -411,6 +443,9 @@ export function verifyPackagedRuntimeResources(resourcesRoot = releaseResourcesR
   }
   if (requiresProcessJobAddon()) {
     assertPackagedFile(resourcesRoot, PROCESS_JOB_ADDON.packaged, PROCESS_JOB_ADDON.label)
+  }
+  if (requiresWindowsWatcher()) {
+    verifyWindowsWatcherArtifact(join(resourcesRoot, parcelWatcherResource), parcelWatcherSource)
   }
 
   // Remote server deploy bundle. Not in REQUIRED_SOURCE_FILES (whose source side

@@ -85,6 +85,7 @@
     "@universe-editor/markdown": "workspace:*",
     "@universe-editor/mobile-protocol": "workspace:*",
     "@universe-editor/node-services": "workspace:*",
+    "@universe-editor/parcel-watcher-win32": "workspace:*",
     "@universe-editor/platform": "workspace:*",
     "@universe-editor/process-job": "workspace:*",
     "@universe-editor/temp-root": "workspace:*",

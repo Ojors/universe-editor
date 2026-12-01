@@ -239,6 +239,14 @@ for (const ext of readdirSync(extensionsDir, { withFileTypes: true })) {
 const missing = expected.filter((e) => !existsSync(e.entry))
 
 if (missing.length === 0) {
+  if (process.platform === 'win32' && process.arch === 'x64') {
+    const watcher = spawnSync(
+      process.execPath,
+      [resolve(repoRoot, 'packages/parcel-watcher-win32/scripts/build.mjs')],
+      { cwd: repoRoot, stdio: 'inherit' },
+    )
+    if (watcher.status !== 0) process.exit(watcher.status ?? 1)
+  }
   if (refreshStaleEsbuildBundles()) {
     console.log('[ensure-workspace-build] all workspace artifacts present — skipping build')
   }

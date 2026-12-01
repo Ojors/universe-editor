@@ -14,8 +14,10 @@ import {
   extensionPackageFiles,
   releaseNotesSource,
   requiresProcessJobAddon,
+  requiresWindowsWatcher,
   resolveStagedProductJson,
   verifyReleaseNotesArtifacts,
+  verifyWindowsWatcherArtifact,
 } from '../runtime-resources.mjs'
 
 const sha256OfText = (text) => createHash('sha256').update(text).digest('hex')
@@ -322,4 +324,55 @@ test('process job addon is required on Windows only', () => {
   assert.equal(requiresProcessJobAddon('win32'), true)
   assert.equal(requiresProcessJobAddon('linux'), false)
   assert.equal(requiresProcessJobAddon('darwin'), false)
+})
+
+test('patched Parcel watcher ships only on Windows x64', () => {
+  assert.equal(requiresWindowsWatcher('win32', 'x64'), true)
+  assert.equal(requiresWindowsWatcher('win32', 'arm64'), false)
+  assert.equal(requiresWindowsWatcher('linux', 'x64'), false)
+  assert.equal(requiresWindowsWatcher('darwin', 'x64'), false)
+})
+
+test('packaged Windows watcher must match the built addon and manifest', (t) => {
+  const root = mkTempDir('ue-watcher-artifacts-')
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const source = join(root, 'build')
+  const packaged = join(root, 'resources/parcel-watcher')
+  const addon = 'patched watcher'
+  const manifest = {
+    version: '2.6.0',
+    inputSha256: sha256OfText('build inputs'),
+    binarySha256: sha256OfText(addon),
+  }
+  function writeArtifact(dir, binary = addon, identity = manifest) {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'watcher.node'), binary)
+    writeFileSync(join(dir, 'watcher.build.json'), JSON.stringify(identity))
+    writeFileSync(join(dir, 'LICENSE'), 'MIT')
+  }
+
+  writeArtifact(source)
+  assert.throws(() => verifyWindowsWatcherArtifact(packaged, source), /Missing.*watcher\.node/)
+  writeArtifact(packaged)
+  verifyWindowsWatcherArtifact(source)
+  verifyWindowsWatcherArtifact(packaged, source)
+
+  writeArtifact(packaged, addon, { ...manifest, version: '2.5.6' })
+  assert.throws(() => verifyWindowsWatcherArtifact(packaged, source), /version or SHA-256 mismatch/)
+
+  writeArtifact(packaged, 'changed during packaging')
+  assert.throws(() => verifyWindowsWatcherArtifact(packaged, source), /version or SHA-256 mismatch/)
+
+  writeArtifact(packaged, 'different build', {
+    ...manifest,
+    binarySha256: sha256OfText('different build'),
+  })
+  assert.throws(() => verifyWindowsWatcherArtifact(packaged, source), /version or SHA-256 mismatch/)
+
+  writeArtifact(packaged)
+  rmSync(join(packaged, 'watcher.build.json'))
+  assert.throws(
+    () => verifyWindowsWatcherArtifact(packaged, source),
+    /Missing.*watcher\.build\.json/,
+  )
 })

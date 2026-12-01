@@ -33,8 +33,9 @@ afterPack: build/afterPack.cjs
 files:
   - out/**/*
   - package.json
-# @parcel/watcher is a prebuilt N-API native module; its .node binaries must be
-# unpacked from the asar so they can be dlopen'd at runtime. No rebuild needed.
+# Non-target platforms load the prebuilt Parcel addon. Windows x64 uses the
+# patched N-API addon staged beside app.asar, with the same Parcel JS wrapper.
+# No electron-builder rebuild is needed.
 npmRebuild: false
 asarUnpack:
   - '**/node_modules/@parcel/watcher/**'

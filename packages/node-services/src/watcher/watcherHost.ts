@@ -1,9 +1,7 @@
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Universe Editor Authors. All rights reserved.
- *  WatcherHost — the only code that touches `@parcel/watcher`. Runs inside the
- *  watcher utility process (see watcherHostMain.ts) so a native crash in the
- *  win32 backend (observed: use-after-free on unsubscribe, watcher.node
- *  ACCESS_VIOLATION taking down every window) kills that process instead of the
+ *  WatcherHost — manages Parcel subscriptions in an isolated watcher process
+ *  (see watcherHostMain.ts). A native crash kills that process instead of the
  *  main process; WatcherProcessClient restarts it and replays subscriptions.
  *
  *  Transport-agnostic on purpose: production wires it to `process.parentPort`,
@@ -11,9 +9,9 @@
  *  and the real message protocol are both exercised in-process.
  *--------------------------------------------------------------------------------------------*/
 
+import { createRequire } from 'node:module'
 import { platform } from 'node:process'
-import watcher from '@parcel/watcher'
-import type { AsyncSubscription, BackendType } from '@parcel/watcher'
+import type { AsyncSubscription, BackendType, subscribe } from '@parcel/watcher'
 import type { WatcherHostRequest, WatcherHostResponse } from '@universe-editor/platform'
 
 // Pin the parcel backend per platform. Parcel's "default" backend on Windows
@@ -29,13 +27,18 @@ const PARCEL_BACKEND: BackendType | undefined =
         ? 'inotify'
         : undefined
 
+type WatcherBackend = { subscribe: typeof subscribe }
+
 export class WatcherHost {
   private readonly _subs = new Map<number, AsyncSubscription>()
   // Requests are processed strictly in arrival order: a subscribe replacing an
   // id must not interleave with another request for the same id.
   private _queue: Promise<void> = Promise.resolve()
 
-  constructor(private readonly _post: (msg: WatcherHostResponse) => void) {}
+  constructor(
+    private readonly _post: (msg: WatcherHostResponse) => void,
+    private readonly _watcher: WatcherBackend = createRequire(import.meta.url)('@parcel/watcher'),
+  ) {}
 
   handle(msg: WatcherHostRequest): Promise<void> {
     this._queue = this._queue.then(() => this._process(msg))
@@ -50,7 +53,7 @@ export class WatcherHost {
           const opts = PARCEL_BACKEND
             ? { ignore: [...msg.ignore], backend: PARCEL_BACKEND }
             : { ignore: [...msg.ignore] }
-          const sub = await watcher.subscribe(
+          const sub = await this._watcher.subscribe(
             msg.dir,
             (err, events) => {
               if (err) {

@@ -162,6 +162,9 @@ catalogs:
     monaco-editor:
       specifier: ^0.55.0
       version: 0.55.1
+    node-addon-api:
+      specifier: 7.1.1
+      version: 7.1.1
     node-gyp:
       specifier: 12.4.0
       version: 12.4.0
@@ -427,6 +430,9 @@ importers:
       '@universe-editor/node-services':
         specifier: workspace:*
         version: link:../../packages/node-services
+      '@universe-editor/parcel-watcher-win32':
+        specifier: workspace:*
+        version: link:../../packages/parcel-watcher-win32
       '@universe-editor/platform':
         specifier: workspace:*
         version: link:../../packages/platform
@@ -1204,6 +1210,18 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 3.2.6(@types/debug@4.1.13)(@types/node@22.19.17)(happy-dom@17.6.3)(jiti@2.7.0)(lightningcss@1.33.0)
+
+  packages/parcel-watcher-win32:
+    devDependencies:
+      '@parcel/watcher':
+        specifier: 'catalog:'
+        version: 2.6.0
+      node-addon-api:
+        specifier: 'catalog:'
+        version: 7.1.1
+      node-gyp:
+        specifier: 'catalog:'
+        version: 12.4.0
 
   packages/platform:
     dependencies:
