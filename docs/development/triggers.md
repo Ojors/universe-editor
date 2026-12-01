@@ -448,7 +448,7 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
    - `systemPromptAppend` 仅在内置 claude fork 上出现，见 §7 的能力表。
 7. `whenConnected()` → 失败则关闭会话并抛错。
 8. `whenConfigOptionsSettled()` → 用 `readSessionModeId()` 读实际 mode（按 id=`mode` 或 mode 类别），**必须与请求值一致**（大小写 / 空白差异不算不一致）；不一致关闭会话并抛错。
-9. 建 `AutomatedRunWatcher`，`start()`，`sendPrompt(prompt)`；prompt RPC 结束（成功或失败）时 `notifyTurnSettled()`。
+9. 建 `AutomatedRunWatcher`，`start()`，`sendPrompt(prompt)`；prompt RPC 结束（成功或失败）时 `notifyTurnSettled()`。它只表示**前台轮次**结束：`run_in_background` 任务会继续执行，还可能唤醒一轮没有 prompt RPC 的 autonomous turn，run 的终态由 §10 的 watcher 判定。
 
 `TriggerRunHost.startRun` 只等「prompt 已发出」，不等整轮结束；结束走 `onDidEndRun`。
 
@@ -484,13 +484,14 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
 
 ## 10. 预算与生命周期 watcher
 
-`AutomatedRunWatcher` 每轮 `autorun` 读 session 的 `status`、`usage`、`pendingPermission`、`pendingElicitation`：
+`AutomatedRunWatcher` 每轮 `autorun` 读 session 的 `status`、`backgroundTaskCount`、`usage`、`pendingPermission`、`pendingElicitation`；「是否还在工作」统一用 `acpSessionStatus.ts` 的 `isSessionWorking()`（`running` / `ask` / `background` / `connecting` 都算），不要用 `status === 'running'` 自判：
 
-- **活跃时间**：`status === 'running'` 且没有挂起卡片时累计；卡片打开期间暂停计时，关闭后继续。
+- **后台语义**：prompt RPC 结算后 core `status` 是 `idle`，`backgroundTaskCount > 0` 时 `computeSessionDisplayStatus()` 折成 `'background'`；后台任务结束唤醒的 autonomous turn 会让 `status` 回到 `'running'`。两者都算仍在工作。
+- **活跃时间**：`isSessionWorking()` 且没有挂起卡片时累计；卡片打开期间暂停计时，关闭后继续。因此 `run_in_background` 的执行时间也计入活跃时间，后台任务卡死同样会触发 `timeoutMin`。
 - **费用**：`usage.cost.amount >= budget.maxCostUsd` → `budget-exceeded` + `cancelTurn()`（`maxCostUsd: null` 不检查）。只有币种为空或 `USD` 时才比较；其它币种不中止运行（汇率换算不可靠），首次遇到时告警一次。
 - **审批超时**：卡片从无到有时起一个定时器；卡片关闭即清除；超时 → `approval-timeout` + `cancelTurn()`。
 - **状态**：`errored` → `failed`；`closed` → `cancelled`。
-- **正常结束**：`notifyTurnSettled()` 且没有挂起卡片 → `completed`。
+- **正常结束**：`notifyTurnSettled()` 只是前提，还要求没有挂起卡片、`backgroundTaskCount === 0`、`isSessionWorking() === false`。判定延后一个 microtask 复核——`AcpSession.applyBackgroundActivity()` 在同一个同步块里先写 `backgroundTaskCount`、再写 autonomous 标记与 `status`，同步判定会在「后台任务已清零、后续轮刚要开始」的中间态误判完成。
 - `timeoutMin` 由「剩余活跃时间」定时器驱动，每次状态变化重新计算；卡片暂停时重新计时。
 - `_finished` 保证每次 run **只有一个终态**；终态后只有 `completed` 读取 `runDir/result.json`（其它终态没有判决，传 `undefined`），调用注入的 `AutomatedVerdictResolver`，最终 `onDidEndRun`。
 
@@ -498,7 +499,7 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
 
 ## 11. 判决解析
 
-只有 `outcome === 'completed'` 的运行才有判决。`AutomatedRunWatcher` 在该终态读取 `<runDir>/result.json`，调用 `shared/triggers/verdict.ts` 的 `parseVerdict()` 解析成 `TriggerVerdict`（解析失败一律兜底 `escalate`）；`cancelled` / `timeout` / `failed` / 预算类终态不读文件，`TriggerRunEnd.verdict` 缺省。
+只有 `outcome === 'completed'` 的运行才有判决。`AutomatedRunWatcher` 在该终态读取 `<runDir>/result.json`（此时前台轮次、`run_in_background` 后台任务及其唤醒的后续轮都已结束），调用 `shared/triggers/verdict.ts` 的 `parseVerdict()` 解析成 `TriggerVerdict`（解析失败一律兜底 `escalate`）；`cancelled` / `timeout` / `failed` / 预算类终态不读文件，`TriggerRunEnd.verdict` 缺省。
 
 - `verdict` 只接受 `info` / `escalate`；`summary` 截断 200；`reportPath` 必须是安全的相对路径。
 - 文件缺失 / 空 / 非法 JSON / 字段非法 → `escalate` + 「未产出结构化结果」。

@@ -11,6 +11,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { autorun, type IDisposable, type IReader } from '@universe-editor/platform'
+import { isSessionWorking } from '../acp/session/acpSessionStatus.js'
 import { parseVerdict } from '../../../shared/triggers/verdict.js'
 import type { AcpUsage, IAcpSession } from '../acp/session/acpSessionModel.js'
 import type {
@@ -77,6 +78,8 @@ export class AutomatedRunWatcher {
   private _approvalTimer: AutomatedTimerHandle | undefined
   private _cardOpen = false
   private _warnedNonUsdCurrency = false
+  private _completionPending = false
+  private _disposed = false
 
   constructor(options: AutomatedRunWatcherOptions) {
     this._request = options.request
@@ -97,7 +100,11 @@ export class AutomatedRunWatcher {
     this._subscription = autorun((r) => this._evaluate(r))
   }
 
-  /** The prompt RPC settled (the turn is over). Completion waits for any open card. */
+  /**
+   * The prompt RPC settled (the foreground turn is over). Completion still
+   * waits for any open card, every `run_in_background` task and the autonomous
+   * turn those tasks may wake.
+   */
   notifyTurnSettled(): void {
     if (this._finished) return
     this._turnSettled = true
@@ -122,20 +129,27 @@ export class AutomatedRunWatcher {
   }
 
   dispose(): void {
+    this._disposed = true
     this._disposeTimers()
     this._subscription?.dispose()
     this._subscription = undefined
   }
 
   private _evaluate(r?: IReader): void {
-    if (this._finished) return
+    if (this._finished || this._disposed) return
     const status = this._session.status.read(r)
     const usage = this._session.usage.read(r)
     const permission = this._session.pendingPermission.read(r)
     const elicitation = this._session.pendingElicitation.read(r)
+    // Read explicitly so the autorun subscribes: isSessionWorking() skips the
+    // count on the 'ask' branch, which would drop the dependency.
+    const backgroundTasks = this._session.backgroundTaskCount.read(r)
+    const working = isSessionWorking(this._session, r)
     const nowMs = this._now()
     const cardOpen = permission !== undefined || elicitation !== undefined
-    const active = status === 'running' && !cardOpen
+    // Background tasks outlive the prompt RPC; counting them as active keeps
+    // a stuck task inside timeoutMin instead of hanging the run forever.
+    const active = working && !cardOpen
     this._accumulate(active, nowMs)
 
     if (cardOpen && !this._cardOpen) {
@@ -174,12 +188,36 @@ export class AutomatedRunWatcher {
       return
     }
 
-    if (this._turnSettled && !cardOpen) {
-      this._finish('completed')
+    if (this._turnSettled && !cardOpen && !working && backgroundTasks === 0) {
+      this._scheduleCompletion()
       return
     }
 
     this._scheduleBudgetTimer(active, nowMs)
+  }
+
+  /**
+   * Defer completion by a microtask: applyBackgroundActivity() writes the
+   * background count, the autonomous flag and status in one synchronous block.
+   * The first set wakes this autorun while status is still idle even though an
+   * autonomous turn is about to start, so re-check after the block settles.
+   */
+  private _scheduleCompletion(): void {
+    if (this._completionPending) return
+    this._completionPending = true
+    queueMicrotask(() => {
+      this._completionPending = false
+      if (this._finished || this._disposed) return
+      if (!this._runIsDone()) return
+      this._finish('completed')
+    })
+  }
+
+  /** One-shot snapshot: prompt settled, no background task, nothing working. */
+  private _runIsDone(): boolean {
+    if (!this._turnSettled) return false
+    if (this._session.backgroundTaskCount.get() > 0) return false
+    return !isSessionWorking(this._session)
   }
 
   private _accumulate(active: boolean, nowMs: number): void {

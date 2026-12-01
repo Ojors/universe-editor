@@ -62,6 +62,8 @@ interface FakeSession {
   readonly pendingPermission: ISettableObservable<AcpPendingPermission | undefined>
   readonly pendingElicitation: ISettableObservable<AcpPendingElicitation | undefined>
   readonly sessionIdOnAgent: ISettableObservable<string | undefined>
+  readonly backgroundTaskCount: ISettableObservable<number>
+  readonly isDormant: ISettableObservable<boolean>
   readonly cancelTurn: ReturnType<typeof vi.fn>
 }
 
@@ -77,6 +79,8 @@ function makeSession(): FakeSession {
     undefined,
   )
   const sessionIdOnAgent = observableValue<string | undefined>('test.sessionIdOnAgent', 'agent-1')
+  const backgroundTaskCount = observableValue<number>('test.backgroundTaskCount', 0)
+  const isDormant = observableValue<boolean>('test.isDormant', false)
   const cancelTurn = vi.fn(async () => undefined)
   const session = {
     id: 'local-1',
@@ -85,6 +89,8 @@ function makeSession(): FakeSession {
     usage: usage as IObservable<AcpUsage | undefined>,
     pendingPermission: pendingPermission as IObservable<AcpPendingPermission | undefined>,
     pendingElicitation: pendingElicitation as IObservable<AcpPendingElicitation | undefined>,
+    backgroundTaskCount: backgroundTaskCount as IObservable<number>,
+    isDormant: isDormant as IObservable<boolean>,
     cancelTurn,
   } as unknown as IAcpSession
   return {
@@ -94,8 +100,19 @@ function makeSession(): FakeSession {
     pendingPermission,
     pendingElicitation,
     sessionIdOnAgent,
+    backgroundTaskCount,
+    isDormant,
     cancelTurn,
   }
+}
+
+/** Mirrors AcpSession.applyBackgroundActivity's synchronous publish order. */
+function applyBackgroundActivity(
+  fake: FakeSession,
+  snapshot: { backgroundTasks: number; autonomousTurn: boolean },
+): void {
+  fake.backgroundTaskCount.set(snapshot.backgroundTasks, undefined)
+  fake.status.set(snapshot.autonomousTurn ? 'running' : 'idle', undefined)
 }
 
 function pendingPermission(): AcpPendingPermission {
@@ -172,6 +189,7 @@ describe('AutomatedRunWatcher', () => {
     const { fake, watcher, ends } = setup({ raw: '{"verdict":"info"}' })
     watcher.start()
     fake.status.set('running', undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(ends).toHaveLength(1)
@@ -186,6 +204,7 @@ describe('AutomatedRunWatcher', () => {
     fake.status.set('running', undefined)
     clock.advance(1_500)
     fake.usage.set({ used: 10, size: 100, cost: { amount: 0.4, currency: 'USD' } }, undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(ends[0]).toMatchObject({ durationMs: 1_500, costUsd: 0.4 })
@@ -196,6 +215,7 @@ describe('AutomatedRunWatcher', () => {
     watcher.start()
     fake.status.set('running', undefined)
     fake.usage.set({ used: 10, size: 100, cost: { amount: 0.2 } as never }, undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(ends[0]?.costUsd).toBe(0.2)
@@ -207,6 +227,7 @@ describe('AutomatedRunWatcher', () => {
     fake.status.set('running', undefined)
     clock.advance(800)
     fake.usage.set({ used: 10, size: 100, cost: { amount: 9, currency: 'CNY' } }, undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(ends[0]?.durationMs).toBe(800)
@@ -233,6 +254,7 @@ describe('AutomatedRunWatcher', () => {
     })
     watcher.start()
     fake.status.set('running', undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(readResultFile).toHaveBeenCalledWith(remoteRequest)
@@ -247,9 +269,72 @@ describe('AutomatedRunWatcher', () => {
     await flush()
     expect(ends).toHaveLength(0)
     fake.pendingPermission.set(undefined, undefined)
+    fake.status.set('idle', undefined)
     await flush()
     expect(ends).toHaveLength(1)
     expect(ends[0]!.outcome).toBe('completed')
+  })
+
+  it('waits for run_in_background tasks to drain before completing', async () => {
+    const readResultFile = vi.fn(async () => '{"verdict":"info"}')
+    const { fake, watcher, ends } = setup({ readResultFile })
+    watcher.start()
+    fake.status.set('running', undefined)
+    fake.backgroundTaskCount.set(2, undefined)
+    fake.status.set('idle', undefined)
+    watcher.notifyTurnSettled()
+    await flush()
+    expect(ends).toHaveLength(0)
+    expect(readResultFile).not.toHaveBeenCalled()
+
+    fake.backgroundTaskCount.set(1, undefined)
+    await flush()
+    expect(ends).toHaveLength(0)
+
+    fake.backgroundTaskCount.set(0, undefined)
+    await flush()
+    expect(ends).toHaveLength(1)
+    expect(ends[0]!.outcome).toBe('completed')
+    expect(readResultFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits through the autonomous turn a finished background task wakes', async () => {
+    const readResultFile = vi.fn(async () => '{"verdict":"info","summary":"ok"}')
+    const { fake, watcher, ends } = setup({ readResultFile })
+    watcher.start()
+    fake.status.set('running', undefined)
+    fake.backgroundTaskCount.set(1, undefined)
+    fake.status.set('idle', undefined)
+    watcher.notifyTurnSettled()
+    await flush()
+    expect(ends).toHaveLength(0)
+
+    applyBackgroundActivity(fake, { backgroundTasks: 0, autonomousTurn: true })
+    await flush()
+    expect(ends).toHaveLength(0)
+    expect(readResultFile).not.toHaveBeenCalled()
+
+    applyBackgroundActivity(fake, { backgroundTasks: 0, autonomousTurn: false })
+    await flush()
+    expect(ends).toHaveLength(1)
+    expect(ends[0]).toMatchObject({ outcome: 'completed', verdict: 'info' })
+    expect(readResultFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('counts background-task time against timeoutMin', async () => {
+    const { clock, fake, watcher, ends } = setup({ request: makeRequest({ timeoutMin: 1 }) })
+    watcher.start()
+    fake.status.set('running', undefined)
+    fake.backgroundTaskCount.set(1, undefined)
+    fake.status.set('idle', undefined)
+    watcher.notifyTurnSettled()
+    clock.advance(59_000)
+    await flush()
+    expect(ends).toHaveLength(0)
+    clock.advance(1_000)
+    await flush()
+    expect(ends[0]!.outcome).toBe('timeout')
+    expect(fake.cancelTurn).toHaveBeenCalled()
   })
 
   it('cancels the turn and reports budget-exceeded at the cost ceiling', async () => {
@@ -327,6 +412,7 @@ describe('AutomatedRunWatcher', () => {
     const { fake, watcher, ends } = setup()
     watcher.start()
     fake.status.set('running', undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     watcher.notifyTurnFailed('late error')
@@ -406,6 +492,7 @@ describe('AutomatedRunWatcher', () => {
     const { fake, watcher, ends } = setup()
     watcher.start()
     fake.status.set('running', undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     fake.status.set('errored', undefined)
@@ -490,6 +577,7 @@ describe('AutomatedRunWatcher', () => {
     })
     watcher.start()
     fake.status.set('running', undefined)
+    fake.status.set('idle', undefined)
     watcher.notifyTurnSettled()
     await flush()
     expect(warnings.some((message) => message.includes('failed to finalize run run-1'))).toBe(true)

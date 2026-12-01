@@ -71,6 +71,8 @@ function makeFakeSession(
       'test.pe',
       undefined,
     ) as never,
+    backgroundTaskCount: observableValue<number>('test.bg', 0) as never,
+    isDormant: observableValue<boolean>('test.isDormant', false) as never,
     whenConnected: async () => undefined,
     whenConfigOptionsSettled: async () => undefined,
     sendPrompt: async (text: string) => {
