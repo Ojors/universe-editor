@@ -33,11 +33,11 @@ export async function expectNoLeaks(page: Page): Promise<void> {
   try {
     report = await page.evaluate(() => window.__E2E__?.computeTeardownLeakReport() ?? null)
   } catch (err) {
-    if (/Execution context was destroyed|Target (page|closed)/.test(String(err))) {
+    if (isContextTeardownError(err) || isPageGoneError(err)) {
       if (page.isClosed()) return
       console.warn(
-        '[expectNoLeaks] execution context destroyed before the in-process leak snapshot; ' +
-          'any leak from this session was persisted to last-disposable-leak.json ' +
+        '[expectNoLeaks] execution context destroyed or page closed before the in-process ' +
+          'leak snapshot; any leak from this session was persisted to last-disposable-leak.json ' +
           '(surfaced on next bootstrap).',
       )
       return
@@ -63,11 +63,11 @@ export async function expectNoExtHostUnhandledRejections(page: Page): Promise<vo
   try {
     rejections = await page.evaluate(() => window.__E2E__?.getExtHostUnhandledRejections() ?? [])
   } catch (err) {
-    if (isContextTeardownError(err)) {
+    if (isContextTeardownError(err) || isPageGoneError(err)) {
       if (page.isClosed()) return
       console.warn(
-        '[expectNoExtHostUnhandledRejections] execution context destroyed before the snapshot; ' +
-          'skipping the gate.',
+        '[expectNoExtHostUnhandledRejections] execution context destroyed or page closed ' +
+          'before the snapshot; skipping the gate.',
       )
       return
     }
@@ -95,6 +95,18 @@ export function isContextTeardownError(err: unknown): boolean {
   return /Execution context was destroyed|Resulting promise was garbage collected|Promise was collected/.test(
     String(err),
   )
+}
+
+/**
+ * Target-gone variant: when the page's process is killed from outside (a spec
+ * SIGKILLs main), Playwright throws target-closed while `page.isClosed()` may
+ * still be false — the flag flips only asynchronously. Teardown gates treat it
+ * as the same "window already gone" path as a closed page. Deliberately not part
+ * of {@link isContextTeardownError}: a closed page never recovers, so retry
+ * guards must keep rethrowing it.
+ */
+function isPageGoneError(err: unknown): boolean {
+  return /Target (page|closed)/.test(String(err))
 }
 
 /**
