@@ -56,6 +56,15 @@ export function triggerConfigErrorText(error: TriggerConfigError): string {
         'The configuration version must be {expected}.',
         { expected: errorParam(error.params, 'expected', 1) },
       )
+    case 'document.maxConcurrentRuns':
+      return localize(
+        'trigger.config.error.maxConcurrentRuns',
+        '"maxConcurrentRuns" must be an integer between {min} and {max}.',
+        {
+          min: errorParam(error.params, 'min'),
+          max: errorParam(error.params, 'max'),
+        },
+      )
     case 'document.triggersNotArray':
       return localize('trigger.config.error.triggersNotArray', '"triggers" must be an array.')
     case 'trigger.notObject':

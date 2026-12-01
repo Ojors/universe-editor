@@ -11,6 +11,8 @@ import type { TriggerConfig } from '../../../shared/triggers/types.js'
 export interface RoutedTrigger extends TriggerConfig {
   /** Composite workspace + id; the only identity used for state and the public API. */
   readonly key: string
+  /** Workspace comparison key; identity for the workspace-wide concurrency cap. */
+  readonly workspaceKey: string
   /** Workspace URI string (`file:///…` / `remote-ssh://…`). */
   readonly workspace: string
   readonly workspaceUri: URI

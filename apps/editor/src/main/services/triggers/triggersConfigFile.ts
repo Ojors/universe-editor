@@ -67,6 +67,9 @@ export function workspaceTriggersConfigLocation(workspace: string): string {
 export function serializeTriggersConfig(config: TriggersConfig): unknown {
   return {
     version: config.version,
+    ...(config.maxConcurrentRuns === undefined
+      ? {}
+      : { maxConcurrentRuns: config.maxConcurrentRuns }),
     triggers: config.triggers.map((trigger) => ({
       id: trigger.id,
       name: trigger.name,

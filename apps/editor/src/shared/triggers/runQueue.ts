@@ -9,6 +9,8 @@ import { TRIGGER_DEFAULTS, type TriggerOverflow } from './types.js'
 export interface RunQueueItem {
   readonly runId: string
   readonly triggerKey: string
+  /** Workspace comparison key; absent = no workspace-wide cap applies. */
+  readonly workspaceKey?: string
 }
 
 export interface RunQueueOptions {
@@ -37,14 +39,21 @@ interface TriggerQueue<T extends RunQueueItem> {
   readonly items: QueuedEntry<T>[]
 }
 
+interface RunningEntry {
+  readonly triggerKey: string
+  /** Explicitly `string | undefined` so exactOptionalPropertyTypes is not involved. */
+  readonly workspaceKey: string | undefined
+}
+
 function normalizeConcurrency(value: number): number {
   if (!Number.isFinite(value)) return 1
   return Math.max(1, Math.floor(value))
 }
 
 export class RunQueue<T extends RunQueueItem = RunQueueItem> {
-  private readonly _running = new Map<string, { readonly triggerKey: string }>()
+  private readonly _running = new Map<string, RunningEntry>()
   private readonly _queues = new Map<string, TriggerQueue<T>>()
+  private readonly _workspaceLimits = new Map<string, number>()
   private _globalLimit: number
 
   constructor(globalLimit: number = TRIGGER_DEFAULTS.maxConcurrentRuns) {
@@ -53,8 +62,8 @@ export class RunQueue<T extends RunQueueItem = RunQueueItem> {
 
   enqueue(item: T, options: RunQueueOptions): RunQueueEnqueueResult<T> {
     const concurrency = normalizeConcurrency(options.concurrency)
-    if (this._canStart(item.triggerKey, concurrency)) {
-      this._running.set(item.runId, { triggerKey: item.triggerKey })
+    if (this._canStart(item, concurrency)) {
+      this._markRunning(item)
       return { status: 'started', item }
     }
     if (options.overflow === 'drop') return { status: 'dropped', item }
@@ -120,6 +129,16 @@ export class RunQueue<T extends RunQueueItem = RunQueueItem> {
     return this._drain()
   }
 
+  /**
+   * Sets (or clears with `undefined`) one workspace's cap and returns every item
+   * that may start now. Running runs are never stopped by a lowered cap.
+   */
+  setWorkspaceLimit(workspaceKey: string, limit: number | undefined): T[] {
+    if (limit === undefined) this._workspaceLimits.delete(workspaceKey)
+    else this._workspaceLimits.set(workspaceKey, Math.max(0, Math.floor(limit)))
+    return this._drain()
+  }
+
   /** Per-trigger stats; without `triggerKey`, totals across all triggers. */
   stats(triggerKey?: string): RunQueueStats {
     if (triggerKey !== undefined) {
@@ -138,22 +157,42 @@ export class RunQueue<T extends RunQueueItem = RunQueueItem> {
     return count
   }
 
+  private _runningForWorkspace(workspaceKey: string): number {
+    let count = 0
+    for (const entry of this._running.values()) {
+      if (entry.workspaceKey === workspaceKey) count++
+    }
+    return count
+  }
+
   private _queuedFor(triggerKey: string): number {
     return this._queues.get(triggerKey)?.items.length ?? 0
   }
 
-  private _canStart(triggerKey: string, concurrency: number): boolean {
-    return this._running.size < this._globalLimit && this._runningFor(triggerKey) < concurrency
+  private _canStart(item: T, concurrency: number): boolean {
+    if (this._running.size >= this._globalLimit) return false
+    if (this._runningFor(item.triggerKey) >= concurrency) return false
+    const workspaceKey = item.workspaceKey
+    if (workspaceKey === undefined) return true
+    const limit = this._workspaceLimits.get(workspaceKey)
+    return limit === undefined || this._runningForWorkspace(workspaceKey) < limit
+  }
+
+  private _markRunning(item: T): void {
+    this._running.set(item.runId, {
+      triggerKey: item.triggerKey,
+      workspaceKey: item.workspaceKey,
+    })
   }
 
   private _drain(): T[] {
     const started: T[] = []
-    for (const [triggerKey, queue] of this._queues) {
+    for (const queue of this._queues.values()) {
       while (queue.items.length > 0) {
         const next = queue.items[0]
-        if (next === undefined || !this._canStart(triggerKey, next.options.concurrency)) break
+        if (next === undefined || !this._canStart(next.item, next.options.concurrency)) break
         queue.items.shift()
-        this._running.set(next.item.runId, { triggerKey })
+        this._markRunning(next.item)
         started.push(next.item)
       }
     }

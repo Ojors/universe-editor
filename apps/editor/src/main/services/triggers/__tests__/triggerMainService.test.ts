@@ -192,7 +192,10 @@ function review(reviewId: string): SwarmNeedsActionReview {
 
 interface HarnessOptions {
   readonly triggers?: (workspace: string) => readonly unknown[]
+  /** Machine-level concurrent-run cap (`triggers.maxConcurrentRuns`). */
   readonly maxConcurrentRuns?: number
+  /** Workspace-level cap written to the root of triggers.json. */
+  readonly workspaceMaxConcurrentRuns?: number
   readonly state?: unknown | ((workspace: string) => unknown)
   readonly fetch?: PollCommandFetcher
   readonly trusted?: boolean
@@ -257,6 +260,9 @@ async function createHarness(options: HarnessOptions = {}): Promise<Harness> {
     await mkdir(dirname(configFile), { recursive: true })
     const config = {
       version: 1,
+      ...(options.workspaceMaxConcurrentRuns === undefined
+        ? {}
+        : { maxConcurrentRuns: options.workspaceMaxConcurrentRuns }),
       triggers: options.triggers?.(workspace) ?? [],
     }
     await writeFile(configFile, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
@@ -786,6 +792,61 @@ describe('TriggerMainService queueing', () => {
     })
     await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(2))
     expect(harness.requests[1]?.origin.triggerId).toBe(otherId)
+  })
+
+  it('enforces a workspace-wide cap across triggers in the same workspace', async () => {
+    const harness = await createHarness({
+      maxConcurrentRuns: 10,
+      workspaceMaxConcurrentRuns: 1,
+      triggers: (workspace) => [
+        makeTrigger(workspace, { id: 'a' }),
+        makeTrigger(workspace, { id: 'b' }),
+      ],
+    })
+    await harness.service.runNow(harness.keyOf('a'))
+    await harness.service.runNow(harness.keyOf('b'))
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(1))
+    const runningId = harness.requests[0]!.origin.triggerId
+    const otherId = runningId === 'a' ? 'b' : 'a'
+    const list = await harness.service.listTriggers()
+    expect(summary(list, runningId).running).toBe(1)
+    expect(summary(list, otherId).queued).toBe(1)
+
+    await harness.service.reportRunEnd({
+      runId: harness.requests[0]!.origin.runId,
+      triggerId: runningId,
+      outcome: 'completed',
+    })
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(2))
+    expect(harness.requests[1]?.origin.triggerId).toBe(otherId)
+  })
+
+  it('drains queued runs when a config edit raises the workspace cap', async () => {
+    const harness = await createHarness({
+      maxConcurrentRuns: 10,
+      workspaceMaxConcurrentRuns: 1,
+      triggers: (workspace) => [
+        makeTrigger(workspace, { id: 'a' }),
+        makeTrigger(workspace, { id: 'b' }),
+      ],
+    })
+    await harness.service.runNow(harness.keyOf('a'))
+    await harness.service.runNow(harness.keyOf('b'))
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(1))
+
+    await writeFile(
+      harness.configFile,
+      JSON.stringify({
+        version: 1,
+        maxConcurrentRuns: 2,
+        triggers: [
+          makeTrigger(harness.workspace, { id: 'a' }),
+          makeTrigger(harness.workspace, { id: 'b' }),
+        ],
+      }),
+      'utf8',
+    )
+    await vi.waitFor(() => expect(harness.startRun).toHaveBeenCalledTimes(2))
   })
 
   it('applies a renderer setting change without restarting main', async () => {

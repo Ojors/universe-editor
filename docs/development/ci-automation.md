@@ -141,8 +141,7 @@ node scripts/tracker/gate.mjs --install-hook --refs-prefix ci#
 
 - 同一份文件里还有 `tracker-implement`。**每台机器只确认自己要跑的那条**：CI bot 只确认 `ci-fix`，
   tracker bot 只确认 `tracker-implement`；普通开发者的工作区会看到两条「待确认」，不确认就不会运行。
-- 全局并发上限不在工作区文件里，而是用户设置 `triggers.maxConcurrentRuns`（本机 `settings.json`，
-  1–10，默认 2）。CI bot 机器建议设成 1。
+- 并发有两层：工作区文件根级 `maxConcurrentRuns`（本工作区所有触发器合计，随仓库提交）与机器级用户设置 `triggers.maxConcurrentRuns`（本机 `settings.json`，1–10，默认 2），同时生效、取较小值。CI bot 的 `triggers.json` 设 `"maxConcurrentRuns": 1`，保证同一个 bot clone 内严格串行。
 - `session.skill` 只写名字；skill 必须放在 bot 工作区 `.claude/skills/fix-ci-failure/` 下（随仓库提交）。
 - `mode: bypassPermissions` 是高权限模式，激活确认对话框会额外警告（见下一节）。
 - `poll` 第一次成功取数只建基线，不会把历史失败全部跑一遍。`overflow` 用 `queue`；用 `drop`

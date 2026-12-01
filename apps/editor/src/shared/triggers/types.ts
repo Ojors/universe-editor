@@ -75,6 +75,7 @@ export interface TriggerConfig {
 export type TriggerConfigErrorCode =
   | 'document.notObject'
   | 'document.version'
+  | 'document.maxConcurrentRuns'
   | 'document.triggersNotArray'
   | 'trigger.notObject'
   | 'trigger.id.invalid'
@@ -128,6 +129,11 @@ export interface InvalidTriggerConfig {
 /** One workspace's `.universe-editor/triggers.json`; trigger ids are unique inside it only. */
 export interface TriggersConfig {
   readonly version: 1
+  /**
+   * Workspace-wide cap across every trigger in this file. Absent = only the
+   * machine-wide `triggers.maxConcurrentRuns` applies.
+   */
+  readonly maxConcurrentRuns?: number
   readonly triggers: readonly TriggerConfig[]
   readonly invalid: readonly InvalidTriggerConfig[]
 }

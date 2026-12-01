@@ -1,8 +1,8 @@
 /*---------------------------------------------------------------------------------------------
  *  Shape tests for the workspace triggers.json JSON schema: the input surface mirrors
- *  TriggersConfig (version / triggers[]), each source kind is covered by one of the
- *  four `oneOf` branches, and the enums match the runtime contract (`overflow`,
- *  `onMissed`, event names).
+ *  TriggersConfig (version / maxConcurrentRuns / triggers[]), each source kind is covered
+ *  by one of the four `oneOf` branches, and the enums match the runtime contract
+ *  (`overflow`, `onMissed`, event names).
  *--------------------------------------------------------------------------------------------*/
 
 import type { IJSONSchema } from '@universe-editor/platform'
@@ -31,10 +31,17 @@ function sourceTypeEnums(): readonly string[] {
 describe('triggers.json schema', () => {
   it('describes the input shape and not the parser-only `invalid` list', () => {
     expect(TRIGGERS_SCHEMA.type).toBe('object')
-    expect(Object.keys(TRIGGERS_SCHEMA.properties ?? {}).sort()).toEqual(['triggers', 'version'])
+    expect(Object.keys(TRIGGERS_SCHEMA.properties ?? {}).sort()).toEqual([
+      'maxConcurrentRuns',
+      'triggers',
+      'version',
+    ])
     expect(TRIGGERS_SCHEMA.properties?.['version']?.enum).toEqual([1])
-    // The global cap is a machine-local user setting, not part of the workspace file.
-    expect(TRIGGERS_SCHEMA.properties?.['maxConcurrentRuns']).toBeUndefined()
+    expect(TRIGGERS_SCHEMA.properties?.['maxConcurrentRuns']).toMatchObject({
+      type: 'integer',
+      minimum: 1,
+      maximum: 10,
+    })
   })
 
   it('matches workspace trigger files at any depth', () => {

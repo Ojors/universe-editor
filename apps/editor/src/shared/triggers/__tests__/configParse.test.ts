@@ -97,13 +97,33 @@ describe('parseTriggersConfig (top level)', () => {
     expect(parseOk({ triggers: [] }).version).toBe(1)
   })
 
-  it('ignores the machine-local maxConcurrentRuns and the legacy workspace fields', () => {
-    // Both moved out of the workspace file: the global limit is a user setting and
-    // the workspace is implied by the file's location.
+  it('parses the workspace-wide cap and ignores legacy workspace fields', () => {
     const config = parseOk({ maxConcurrentRuns: 5, triggers: [] })
-    expect(config).not.toHaveProperty('maxConcurrentRuns')
+    expect(config.maxConcurrentRuns).toBe(5)
     const trigger = firstTrigger(rawTrigger({ workspace: 'X:/workspace' }))
     expect(trigger).not.toHaveProperty('workspace')
+  })
+
+  it('leaves the workspace-wide cap unset when absent', () => {
+    expect(parseOk({ triggers: [] })).not.toHaveProperty('maxConcurrentRuns')
+  })
+
+  it('accepts the workspace-wide cap boundaries', () => {
+    expect(parseOk({ maxConcurrentRuns: 1, triggers: [] }).maxConcurrentRuns).toBe(1)
+    expect(parseOk({ maxConcurrentRuns: 10, triggers: [] }).maxConcurrentRuns).toBe(10)
+  })
+
+  it('rejects an invalid workspace-wide cap', () => {
+    for (const value of [0, 11, 1.5, '1', null]) {
+      const result = parseTriggersConfig({ maxConcurrentRuns: value, triggers: [] })
+      expect(result.ok, String(value)).toBe(false)
+      if (result.ok) continue
+      expect(result.issue).toMatchObject({
+        path: ['maxConcurrentRuns'],
+        code: 'document.maxConcurrentRuns',
+        params: { min: 1, max: 10 },
+      })
+    }
   })
 
   it('rejects a non-array triggers field', () => {

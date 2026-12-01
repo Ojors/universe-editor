@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { RunQueue, type RunQueueItem, type RunQueueOptions } from '../runQueue.js'
 
-const item = (runId: string, triggerKey = 'a'): RunQueueItem => ({ runId, triggerKey })
+const item = (runId: string, triggerKey = 'a', workspaceKey?: string): RunQueueItem => ({
+  runId,
+  triggerKey,
+  ...(workspaceKey === undefined ? {} : { workspaceKey }),
+})
 
 const options = (overrides: Partial<RunQueueOptions> = {}): RunQueueOptions => ({
   concurrency: 1,
@@ -28,6 +32,50 @@ describe('RunQueue', () => {
     expect(queue.stats('a')).toEqual({ running: 2, queued: 1 })
     expect(queue.complete('r1')).toEqual([item('r3')])
     expect(queue.complete('r2')).toEqual([])
+  })
+
+  it('enforces a workspace-wide cap across different triggers', () => {
+    const queue = new RunQueue(10)
+    queue.setWorkspaceLimit('w1', 1)
+    expect(queue.enqueue(item('r1', 'a', 'w1'), options()).status).toBe('started')
+    expect(queue.enqueue(item('r2', 'b', 'w1'), options()).status).toBe('queued')
+    expect(queue.enqueue(item('r3', 'c', 'w2'), options()).status).toBe('started')
+    expect(queue.stats('b')).toEqual({ running: 0, queued: 1 })
+    expect(queue.complete('r1')).toEqual([item('r2', 'b', 'w1')])
+  })
+
+  it('starts queued runs when the workspace cap is raised or removed', () => {
+    const queue = new RunQueue(10)
+    queue.setWorkspaceLimit('w1', 1)
+    queue.enqueue(item('r1', 'a', 'w1'), options())
+    queue.enqueue(item('r2', 'b', 'w1'), options())
+    expect(queue.setWorkspaceLimit('w1', 2)).toEqual([item('r2', 'b', 'w1')])
+
+    const removed = new RunQueue(10)
+    removed.setWorkspaceLimit('w1', 1)
+    removed.enqueue(item('r1', 'a', 'w1'), options())
+    removed.enqueue(item('r2', 'b', 'w1'), options())
+    expect(removed.setWorkspaceLimit('w1', undefined)).toEqual([item('r2', 'b', 'w1')])
+  })
+
+  it('does not start new runs above a lowered workspace cap', () => {
+    const queue = new RunQueue(10)
+    queue.setWorkspaceLimit('w1', 2)
+    queue.enqueue(item('r1', 'a', 'w1'), options())
+    queue.enqueue(item('r2', 'b', 'w1'), options())
+    queue.enqueue(item('r3', 'c', 'w1'), options())
+    expect(queue.setWorkspaceLimit('w1', 1)).toEqual([])
+    expect(queue.complete('r1')).toEqual([])
+    expect(queue.complete('r2')).toEqual([item('r3', 'c', 'w1')])
+  })
+
+  it('combines global, per-trigger and workspace caps', () => {
+    const queue = new RunQueue(2)
+    queue.setWorkspaceLimit('w1', 1)
+    expect(queue.enqueue(item('r1', 'a', 'w1'), options({ concurrency: 3 })).status).toBe('started')
+    expect(queue.enqueue(item('r2', 'b', 'w1'), options({ concurrency: 3 })).status).toBe('queued')
+    expect(queue.enqueue(item('r3', 'c', 'w2'), options({ concurrency: 3 })).status).toBe('started')
+    expect(queue.enqueue(item('r4', 'd', 'w2'), options({ concurrency: 3 })).status).toBe('queued')
   })
 
   it('drops on overflow=drop', () => {

@@ -34,6 +34,8 @@ import type { RoutedTrigger } from './triggerTypes.js'
 export interface PendingRun {
   readonly runId: string
   readonly triggerKey: string
+  /** Workspace comparison key; drives the workspace-wide queue cap. */
+  readonly workspaceKey: string
   /** Bare trigger id (prompt fence, logs, audit). */
   readonly triggerId: string
   /** Workspace URI string (logs / audit only). */
@@ -115,6 +117,12 @@ export class TriggerRunLedger {
     for (const item of this._queue.setGlobalLimit(limit)) this._beginQueuedRun(item)
   }
 
+  setWorkspaceLimit(workspaceKey: string, limit: number | undefined): void {
+    for (const item of this._queue.setWorkspaceLimit(workspaceKey, limit)) {
+      this._beginQueuedRun(item)
+    }
+  }
+
   async acceptEvent(
     trigger: RoutedTrigger,
     event: TriggerEvent,
@@ -162,6 +170,7 @@ export class TriggerRunLedger {
     const pending: PendingRun = {
       runId: host.uuid(),
       triggerKey: trigger.key,
+      workspaceKey: trigger.workspaceKey,
       triggerId: trigger.id,
       workspace: trigger.workspace,
       eventKey: event.key,
@@ -318,6 +327,7 @@ export class TriggerRunLedger {
         const pending: PendingRun = {
           runId: record.runId,
           triggerKey: record.triggerKey,
+          workspaceKey: trigger.workspaceKey,
           triggerId: trigger.id,
           workspace: trigger.workspace,
           eventKey: record.eventKey,

@@ -4785,6 +4785,7 @@ export const ZH_CN_MESSAGES: MessageMap = {
   'trigger.manager.action.dismissError': '清除错误',
   'trigger.config.error.documentNotObject': 'triggers.json 必须包含一个 JSON 对象。',
   'trigger.config.error.version': '配置版本必须是 {expected}。',
+  'trigger.config.error.maxConcurrentRuns': '"maxConcurrentRuns" 必须是 {min}–{max} 之间的整数。',
   'trigger.config.error.triggersNotArray': '"triggers" 必须是数组。',
   'trigger.config.error.triggerNotObject': '每条触发器必须是一个对象。',
   'trigger.config.error.idInvalid': '触发器 id 必须匹配 {pattern}。',

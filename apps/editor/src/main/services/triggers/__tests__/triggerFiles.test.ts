@@ -92,8 +92,7 @@ describe('readTriggersConfigFile', () => {
     const result = await readTriggersConfigFile(file)
     expect(result.kind).toBe('ok')
     if (result.kind !== 'ok') return
-    // maxConcurrentRuns is machine-local (user settings), not part of this file.
-    expect(result.value).not.toHaveProperty('maxConcurrentRuns')
+    expect(result.value.maxConcurrentRuns).toBe(3)
     expect(result.value.triggers.map((trigger) => trigger.id)).toEqual(['weekly'])
     expect(result.value.invalid.map((entry) => entry.id)).toEqual(['broken'])
   })
@@ -141,7 +140,11 @@ describe('serializeTriggersConfig', () => {
     const file = join(dir, TRIGGERS_CONFIG_FILE_NAME)
     await writeFile(
       file,
-      JSON.stringify({ version: 1, triggers: [BASE_TRIGGER, { id: 'broken' }] }),
+      JSON.stringify({
+        version: 1,
+        maxConcurrentRuns: 3,
+        triggers: [BASE_TRIGGER, { id: 'broken' }],
+      }),
       'utf8',
     )
     const result = await readTriggersConfigFile(file)
@@ -150,12 +153,17 @@ describe('serializeTriggersConfig', () => {
       JSON.stringify(serializeTriggersConfig(result.value)),
     )
     const serialized = serializeTriggersConfig(result.value) as {
+      maxConcurrentRuns?: number
       triggers: readonly Record<string, unknown>[]
       invalid: readonly { id: string }[]
     }
+    expect(serialized.maxConcurrentRuns).toBe(3)
     expect(serialized.triggers[0]).not.toHaveProperty('allowedActions')
     expect(serialized.invalid[0]?.id).toBe('broken')
     expect(() => createEmptyTriggersConfig()).not.toThrow()
+    expect(serializeTriggersConfig(createEmptyTriggersConfig())).not.toHaveProperty(
+      'maxConcurrentRuns',
+    )
   })
 })
 

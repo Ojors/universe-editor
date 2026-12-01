@@ -252,8 +252,7 @@ bot clone 拉下来即有，**不需要在工作区里手工创建**。本仓库
   不会运行。
 - 配置入库后 `enabled: true` 是安全的：未在本机确认的触发器根本不调度。机器上想临时停用请用
   **触发器: 暂停触发器…**（写本机 `state.json`，不动仓库），不要改 `enabled`。
-- 全局并发上限不在工作区文件里：它是用户设置 `triggers.maxConcurrentRuns`（本机 `settings.json`，
-  1–10，默认 2）。bot 机器上通常设成 1。
+- 并发有两层：工作区文件根级 `maxConcurrentRuns`（本工作区所有触发器合计，随仓库提交）与机器级用户设置 `triggers.maxConcurrentRuns`（本机 `settings.json`，1–10，默认 2），同时生效、取较小值。tracker bot 的 `triggers.json` 设 `"maxConcurrentRuns": 1`，保证同一个 bot clone 内严格串行；机器级上限可保持默认或也设为 1。
 - `session.skill` 只写 skill 名；skill 必须放在 bot 工作区的
   `.claude/skills/implement-tracker-requirement/` 下，触发器会在 prompt 首行自动加
   `/implement-tracker-requirement`。

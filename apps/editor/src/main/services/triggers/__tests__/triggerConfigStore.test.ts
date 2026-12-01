@@ -37,9 +37,10 @@ const DIR_URI = workspaceTriggersConfigDirUri(WORKSPACE)
 
 const BUDGET = { maxCostUsd: 1, timeoutMin: 30, approvalTimeoutMin: 1440 }
 
-function configText(id: string): string {
+function configText(id: string, maxConcurrentRuns?: number): string {
   const config: TriggersConfig = {
     version: 1,
+    ...(maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns }),
     triggers: [
       {
         id,
@@ -256,6 +257,22 @@ describe('RemoteTriggerConfigStore', () => {
     await vi.waitFor(() => expect(harness.store.state.error).toBeDefined())
     expect(harness.store.state.value.triggers.map((t) => t.id)).toEqual(['remote-b'])
     expect(changes.at(-1)?.triggers.map((t) => t.id)).toEqual(['remote-b'])
+  })
+
+  it('reloads when only the workspace-wide cap changes', async () => {
+    const harness = createStore()
+    stores.push(harness.store)
+    harness.files.files.set(CONFIG_URI.toString(), configText('remote-a', 1))
+    await harness.store.load()
+    await vi.waitFor(() => expect(harness.transport.watched.size).toBe(1))
+
+    const changes: TriggersConfig[] = []
+    harness.store.onDidChangeExternal((state) => changes.push(state.value))
+
+    harness.files.files.set(CONFIG_URI.toString(), configText('remote-a', 2))
+    harness.transport.emit([{ path: remotePathFromUri(CONFIG_URI), type: 'update' }])
+    await vi.waitFor(() => expect(harness.store.state.value.maxConcurrentRuns).toBe(2))
+    expect(changes.at(-1)?.maxConcurrentRuns).toBe(2)
   })
 
   it('does not unsubscribe over the tunnel when disposed after a disconnect', async () => {

@@ -511,6 +511,11 @@ describe('TRIGGERS_SCHEMA / parseTriggersConfig parity (document shape)', () => 
     { version: 2, triggers: [] },
     { version: '1', triggers: [] },
     { version: null, triggers: [] },
+    { maxConcurrentRuns: 0, triggers: [] },
+    { maxConcurrentRuns: 11, triggers: [] },
+    { maxConcurrentRuns: 1.5, triggers: [] },
+    { maxConcurrentRuns: '1', triggers: [] },
+    { maxConcurrentRuns: null, triggers: [] },
     { triggers: {} },
     { triggers: 'x' },
   ]
@@ -524,7 +529,13 @@ describe('TRIGGERS_SCHEMA / parseTriggersConfig parity (document shape)', () => 
   )
 
   it('accepts an empty document and a valid document', () => {
-    for (const raw of [{}, { triggers: [] }, { version: 1, triggers: [baseTrigger()] }]) {
+    for (const raw of [
+      {},
+      { triggers: [] },
+      { version: 1, triggers: [baseTrigger()] },
+      { version: 1, maxConcurrentRuns: 1, triggers: [] },
+      { maxConcurrentRuns: 10, triggers: [] },
+    ]) {
       expect(validateDocument(raw).errors).toEqual([])
       expect(parseTriggersConfig(raw).ok).toBe(true)
     }

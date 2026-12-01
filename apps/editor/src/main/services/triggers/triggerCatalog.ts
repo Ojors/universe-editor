@@ -220,6 +220,7 @@ export class TriggerCatalog {
       (triggerKey) => triggerKeyBelongsToWorkspace(triggerKey, key),
       keepPending,
     )
+    this._ledger.setWorkspaceLimit(key, undefined)
     if (!keepPending) this._stateRepo.dropPendingForWorkspace(key)
     this._scheduler.pruneTiming()
     this._scheduler.rescheduleWake()
@@ -335,6 +336,7 @@ export class TriggerCatalog {
     return {
       ...config,
       key: canonical,
+      workspaceKey: entry.key,
       workspace: entry.workspace,
       workspaceUri: entry.workspaceUri,
       fingerprint: triggerFingerprint(config),
@@ -680,6 +682,9 @@ export class TriggerCatalog {
     }
     this._pauseFirstSeenTriggers(entry)
     for (const trigger of this._routedTriggers(entry)) this._syncSourceFingerprint(trigger)
+    // Workspace-wide cap is policy, not part of a trigger fingerprint: apply it
+    // before scheduling so a hot reload also drains (or stops) queued runs.
+    this._ledger.setWorkspaceLimit(entry.key, entry.config.maxConcurrentRuns)
     // Schedule/poll cadence is config-derived: drop this workspace's wake anchors so
     // an edited cron or interval takes effect immediately (the persisted
     // lastScheduledAt still drives missed-slot handling).
@@ -709,6 +714,7 @@ export class TriggerCatalog {
     return entry.config.triggers.map((config) => ({
       ...config,
       key: triggerKeyFor(entry.workspace, config.id),
+      workspaceKey: entry.key,
       workspace: entry.workspace,
       workspaceUri: entry.workspaceUri,
       fingerprint: triggerFingerprint(config),

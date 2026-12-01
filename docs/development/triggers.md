@@ -6,7 +6,7 @@ Agent 触发器的实现说明：主进程单例调度器 + 每窗口反向运�
 
 ## 1. 定位与边界
 
-- **配置是工作区级的**：定义存在 `<workspace>/.universe-editor/triggers.json`（可提交入库），工作区由文件所在目录隐式确定，文件里没有 `workspace` 字段。全局并发上限属于机器资源，读用户设置 `triggers.maxConcurrentRuns`。工作区可以是本地文件夹，也可以是远程工作区（`remote-ssh://<authority>/<path>`）；两者共用同一套配置语义，差别只在「在哪执行」与「何时可调度」（见 §2 与 §4）。
+- **配置是工作区级的**：定义存在 `<workspace>/.universe-editor/triggers.json`（可提交入库），工作区由文件所在目录隐式确定，文件里没有 `workspace` 字段。并发有两层：工作区文件根级可选 `maxConcurrentRuns`（本工作区所有触发器合计），以及机器级用户设置 `triggers.maxConcurrentRuns`（所有工作区合计），两者同时生效、取较小值。工作区可以是本地文件夹，也可以是远程工作区（`remote-ssh://<authority>/<path>`）；两者共用同一套配置语义，差别只在「在哪执行」与「何时可调度」（见 §2 与 §4）。
 - **后台发现 = 打开过即登记**：窗口打开含该文件的工作区、执行 `openConfig`，或打开触发器管理器（对调用窗口的当前工作区做一次幂等重扫；文件不存在只跳过、不创建）时，main 把工作区登记进 `<userData>/triggers/workspaces.json`，为它建配置读取通路；本地工作区在窗口关闭后继续调度，远程工作区则要求窗口保持打开（§4）。目录 / 文件消失时跳过并在日志体现。`workbench.action.triggers.removeWorkspace` 可把工作区移出登记表（停止调度）。登记表存**工作区 URI**（version 2，旧裸路径数据作废、不迁移）。
 - **本机激活闸门**：每条工作区触发器的定义指纹必须在本机确认一次（`workbench.action.triggers.confirmActivation`，存 `state.json` 的 `activationConfirmed`）。**这一次确认同时覆盖高权限模式**，`allowElevatedMode` 由它推导（见 §7）。未确认时不调度、不执行 poll 取数命令、不允许 `runNow`；定义一改指纹即失效。
 - **默认关闭**：`enabled` 缺省 `false`；全部关闭时不创建调度 / 轮询定时器（仅保留启动门控那一个定时器）。
@@ -125,13 +125,13 @@ TriggerMainService ── IPC facade / summary / audit / history / 装配
 
 `parseTriggersConfig()` 的规则（每份工作区文件独立解析）：
 
-- 顶层 `version` 必须是 `1`（缺省可）；`triggers` 必须是数组。**没有** `workspace` / `maxConcurrentRuns` 字段——工作区由文件位置隐式确定，并发上限读用户设置。
+- 顶层 `version` 必须是 `1`（缺省可）；`triggers` 必须是数组。**没有** `workspace` 字段——工作区由文件位置隐式确定。根级可选 `maxConcurrentRuns`（1–10 的整数）：本工作区所有触发器合计的并发上限，缺省不额外限制；它与机器级用户设置 `triggers.maxConcurrentRuns` 同时生效。
 - 单个触发器：`id` 匹配 `^[a-z0-9][a-z0-9-]{0,63}$`，**只在单文件内唯一**（不同工作区可以同名）；`source` 必填；`session` 至少要给出 `skill` 或非空 `prompt`。
 - `session.cwd` 必须是相对路径、不含 `..`、不含 `:`（Windows 盘符 / ADS），且没有任何段被 Windows 静默改写（trailing `.` / 空格）；`skill` 匹配 `^[A-Za-z0-9][A-Za-z0-9:_-]*$`；`mcpServers` 为非空字符串数组。
 - `budget` 三个字段必须是正数（0 不合法）；`concurrency` 1–10；`overflow` 只能是 `queue` / `drop`；`enabled` / `showSession` 必须是布尔（缺省均为 `false`）。
 - `source.type === 'event'` 时 `event` 必须是 `TRIGGER_EVENT_NAMES` 里的已知事件名（目前只有 `swarm.reviewNeedsAction`），未知事件名让该触发器进入 `invalid`。
 - **已知字段非法 → 整个触发器进入 `invalid`**，其它触发器不受影响；未知字段忽略。
-- 顶层非法（JSON 语法、版本、`triggers` 非数组）→ 整份文件按无效处理：
+- 顶层非法（JSON 语法、版本、`maxConcurrentRuns` 越界、`triggers` 非数组）→ 整份文件按无效处理：
   - 启动时读坏 → 该工作区用空配置（其它工作区不受影响）；
   - 运行期外部编辑读坏 → 保留上一份有效配置（`JsonConfigFileStore.reload`）。
 
@@ -177,7 +177,7 @@ state 的 per-trigger 记录、pending、RunQueue、运行请求、日志关联�
 
 - `TriggerMainService` 构造后异步初始化：`TriggerStateRepository.load()` → 从用户设置读并发上限 → `TriggerWorkspaceRegistry.load()` → `TriggerCatalog` 为每个登记工作区 attach（该工作区文件不存在则只保留登记、不建 store）→ `TriggerScheduler.armStartupGate()`。
 - 登记表在窗口打开工作区时增长：`TriggerCatalog.discover(folder)` 会先等初始化完成再登记，避免与初始化中的 `registry.load()` 快照互相覆盖。打开触发器管理器时，renderer 通过 `rescanWorkspace(workspaceFolder)` 以调用窗口的当前工作区再次触发同一路径；复用既有幂等逻辑（`registry.register` 去重、attach 合并、已 attach 早退），文件不存在则跳过且不创建。新登记的工作区立即建 store 并参与调度，即使窗口随后关闭。
-- 用户设置 `triggers.maxConcurrentRuns`（1–10，默认 2）在 renderer 侧注册（`TriggersConfigurationContribution`，application 级设置）。main 启动时直接读 `<config dir>/settings.json`（`readMaxConcurrentRunsSetting`，jsonc-parser 带 `allowTrailingComma`），`IConfigLocationService.onDidChangeConfigDir` 时重读；之后用户在设置 UI 里的修改由 renderer 监听精确 key `triggers.maxConcurrentRuns`（`affectsConfiguration`）并调用 `ITriggerMainService.setMaxConcurrentRuns` 即时生效，main 侧再归一化并 drain 队列。main 没有 `IConfigurationService`，因此不直接订阅配置事件。
+- 用户设置 `triggers.maxConcurrentRuns`（1–10，默认 2）在 renderer 侧注册（`TriggersConfigurationContribution`，application 级设置）。main 启动时直接读 `<config dir>/settings.json`（`readMaxConcurrentRunsSetting`，jsonc-parser 带 `allowTrailingComma`），`IConfigLocationService.onDidChangeConfigDir` 时重读；之后用户在设置 UI 里的修改由 renderer 监听精确 key `triggers.maxConcurrentRuns`（`affectsConfiguration`）并调用 `ITriggerMainService.setMaxConcurrentRuns` 即时生效，main 侧再归一化并 drain 队列。main 没有 `IConfigurationService`，因此不直接订阅配置事件。**工作区级 `maxConcurrentRuns`** 随 `triggers.json` 热加载：`TriggerCatalog._applyWorkspaceConfig` 调 `TriggerRunLedger.setWorkspaceLimit(entry.key, value)`，更新后立即 drain（调高）或仅阻止新启动（调低，不取消运行中的任务）。
 - 门控截止时间 = `max(启动时刻 + 60s, 第一个窗口 host 注册时刻 + 60s)`（`startupGraceMs`）。`--background` 无窗口启动时只有第一项；此时触发会按需开隐藏窗口。
 - 门控开放后：
   1. `TriggerRunLedger.replayPendingRuns()` 重放**尚未开始**的排队事件；
@@ -278,12 +278,14 @@ state 的 per-trigger 记录、pending、RunQueue、运行请求、日志关联�
 
 `RunQueue` 只做槽位与排队决策：
 
-- 全局上限来自用户设置 `triggers.maxConcurrentRuns`；每触发器 `concurrency`。
+- 全局上限来自用户设置 `triggers.maxConcurrentRuns`；每触发器 `concurrency`；工作区根级 `maxConcurrentRuns`（缺省不限）。三者必须同时满足才启动，效果等价于「机器上限与工作区上限取 min，再叠加每触发器并发」。
+- 工作区上限按 workspace comparison key 计数，不同工作区的同名 id 与计数互不影响。
+- 手工运行（`runNow`）与自动运行共用同一队列和同一工作区上限，不能绕过串行保证。
 - 队列项以**复合键**识别，不同工作区的同名 id 互不影响。
 - 槽位从「会话创建」占到「run 结束」（含等待审批）。
 - `overflow: 'queue'`：每触发器队列上限 20；满时丢最旧（`dropped-oldest`），新事件仍入队。
-- `overflow: 'drop'`：并发满直接丢弃新事件。
-- `setGlobalLimit` / `complete` 会 drain 队列，把可启动项返回给调用方。
+- `overflow: 'drop'`：并发满直接丢弃新事件（工作区触顶同样适用；被丢弃的 key 已记入去重，不建议在串行场景使用）。
+- `setGlobalLimit` / `setWorkspaceLimit` / `complete` 会 drain 队列，把可启动项返回给调用方。
 
 ## 6. 运行生命周期
 

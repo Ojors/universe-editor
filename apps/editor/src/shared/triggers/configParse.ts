@@ -53,6 +53,8 @@ export const TRIGGER_SKILL_PATTERN_SOURCE = '^[A-Za-z0-9][A-Za-z0-9:_-]*$'
 export const TRIGGER_LIMITS = {
   concurrencyMin: 1,
   concurrencyMax: 10,
+  workspaceMaxConcurrentRunsMin: 1,
+  workspaceMaxConcurrentRunsMax: 10,
   everyMinMin: 1,
   pollIntervalSecMin: 30,
   pollTimeoutSecMin: 1,
@@ -726,6 +728,31 @@ export function parseTriggersConfig(raw: unknown): ParseTriggersConfigResult {
     }
   }
 
+  let maxConcurrentRuns: number | undefined
+  if (hasOwn(raw, 'maxConcurrentRuns')) {
+    const value = raw['maxConcurrentRuns']
+    if (
+      isIntegerInRange(
+        value,
+        TRIGGER_LIMITS.workspaceMaxConcurrentRunsMin,
+        TRIGGER_LIMITS.workspaceMaxConcurrentRunsMax,
+      )
+    ) {
+      maxConcurrentRuns = value
+    } else {
+      const issue = triggerConfigError(
+        ['maxConcurrentRuns'],
+        'document.maxConcurrentRuns',
+        `"maxConcurrentRuns" must be an integer between ${TRIGGER_LIMITS.workspaceMaxConcurrentRunsMin} and ${TRIGGER_LIMITS.workspaceMaxConcurrentRunsMax}`,
+        {
+          min: TRIGGER_LIMITS.workspaceMaxConcurrentRunsMin,
+          max: TRIGGER_LIMITS.workspaceMaxConcurrentRunsMax,
+        },
+      )
+      return { ok: false, error: issue.message, issue }
+    }
+  }
+
   const triggersRaw = hasOwn(raw, 'triggers') ? raw['triggers'] : []
   if (!Array.isArray(triggersRaw)) {
     return {
@@ -762,7 +789,15 @@ export function parseTriggersConfig(raw: unknown): ParseTriggersConfigResult {
     else invalid.push({ id: displayId, errors: issues.map((issue) => issue.message), issues })
   }
 
-  return { ok: true, config: { version: 1, triggers, invalid } }
+  return {
+    ok: true,
+    config: {
+      version: 1,
+      ...(maxConcurrentRuns === undefined ? {} : { maxConcurrentRuns }),
+      triggers,
+      invalid,
+    },
+  }
 }
 
 export function createEmptyTriggersConfig(): TriggersConfig {
@@ -1095,6 +1130,13 @@ export const TRIGGERS_SCHEMA: TriggerJSONSchema = {
       default: 1,
       description: '配置格式版本，当前固定为 1。',
     },
+    maxConcurrentRuns: {
+      type: 'integer',
+      minimum: TRIGGER_LIMITS.workspaceMaxConcurrentRunsMin,
+      maximum: TRIGGER_LIMITS.workspaceMaxConcurrentRunsMax,
+      description:
+        '本工作区所有触发器合计的并发上限（1–10 的整数）；缺省 = 不额外限制，仅受机器级 triggers.maxConcurrentRuns 约束。',
+    },
     triggers: {
       type: 'array',
       items: TRIGGER_SCHEMA,
@@ -1112,6 +1154,8 @@ export const TRIGGERS_CONFIG_EXAMPLE = `${TRIGGERS_CONFIG_HEADER_COMMENT}
 // 触发器只对此工作区生效；所有示例默认关闭（enabled: false）。
 {
   "version": 1,
+  // 可选：本工作区所有触发器合计的并发上限（1–10）；缺省不额外限制。
+  // "maxConcurrentRuns": 1,
   "triggers": [
     {
       // Swarm 审核分诊：编辑器推送待处理审核事件时触发
