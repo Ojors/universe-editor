@@ -499,7 +499,6 @@ test.describe('@p1 swarm reviews', () => {
     test.setTimeout(90_000)
     const view = await openSwarmView(page, swarm)
     const editor = page.locator('[data-testid="swarm-review-editor"]')
-    const diff = page.locator('[data-testid="swarm-diff-editor"]')
 
     await test.step('opens on the newest pending version, not the first-recorded one', async () => {
       await view
@@ -517,18 +516,19 @@ test.describe('@p1 swarm reviews', () => {
 
       await expect(editor.getByText('e.ts')).toBeVisible()
       await editor.getByText('e.ts').click()
-      await expect(diff).toBeVisible()
+      // e.ts is ADDED by every version, so there is no base side to compare
+      // against: it opens as a read-only one-pane snapshot, not a diff.
       await expect
-        .poll(async () => {
-          const content = await page.evaluate(() => window.__E2E__!.getActiveDiffContent())
-          return content?.modified
-        })
+        .poll(
+          async () =>
+            (await page.evaluate(() => window.__E2E__!.getActiveEditorText())) ?? '',
+        )
         .toContain('export const e = 3')
     })
 
-    await test.step('switching the version selector re-resolves the file list and diff', async () => {
-      // The diff opened in step 1 deactivated the review tab (only the active
-      // editor renders) — switch back to it before touching the selector.
+    await test.step('switching the version selector re-resolves the file list and snapshot', async () => {
+      // The snapshot opened in step 1 deactivated the review tab (only the
+      // active editor renders) — switch back to it before touching the selector.
       await page
         .locator('[data-testid="editor-group-tabbar"]')
         .getByText('Review #1006')
@@ -540,10 +540,10 @@ test.describe('@p1 swarm reviews', () => {
 
       await editor.getByText('e.ts').click()
       await expect
-        .poll(async () => {
-          const content = await page.evaluate(() => window.__E2E__!.getActiveDiffContent())
-          return content?.modified
-        })
+        .poll(
+          async () =>
+            (await page.evaluate(() => window.__E2E__!.getActiveEditorText())) ?? '',
+        )
         .toContain('export const e = 2')
     })
   })
