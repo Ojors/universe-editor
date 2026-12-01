@@ -835,8 +835,13 @@ describe('RemoteDeployer platform probing', () => {
     )
   })
 
-  it('fails fast when the uname probe times out instead of trying the windows probe', async () => {
+  it('retries a timed-out uname probe once in a fresh session, then fails', async () => {
     const commands: string[] = []
+    const warnings: string[] = []
+    const logger = {
+      info: () => {},
+      warn: (message: string) => warnings.push(message),
+    } as unknown as ILogger
     const runner: RemoteRunner = (_command, args) => {
       commands.push(args[args.length - 1]!)
       return Promise.resolve({
@@ -847,16 +852,90 @@ describe('RemoteDeployer platform probing', () => {
         timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
       })
     }
-    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
+    const deployer = new RemoteDeployer({ runner, logger, serverVersion: '0.0.0' })
     await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
       `failed to probe remote platform: uname probe timed out after ${REMOTE_PROBE_TIMEOUT_MS}ms`,
     )
-    expect(commands).toEqual([buildUnameCommand()])
+    expect(commands).toEqual([buildUnameCommand(), buildUnameCommand()])
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('uname probe timed out')
+    expect(warnings[0]).toContain('attempt 1/2')
+  })
+
+  it('recovers when the retried uname probe succeeds', async () => {
+    const commands: string[] = []
+    let unameCalls = 0
+    const runner: RemoteRunner = (_command, args) => {
+      const remote = args[args.length - 1]!
+      commands.push(remote)
+      if (remote === buildUnameCommand()) {
+        unameCalls += 1
+        return Promise.resolve(
+          unameCalls === 1
+            ? {
+                code: null,
+                stdout: '',
+                stderr: '',
+                timedOut: true,
+                timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
+              }
+            : { code: 0, stdout: 'Linux x86_64\n', stderr: '' },
+        )
+      }
+      return Promise.resolve({ code: 3, stdout: '', stderr: '' })
+    }
+    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
+    await expect(deployer.checkRemoteServer('user@host')).resolves.toEqual({
+      state: 'not-running',
+    })
+    expect(commands).toEqual([buildUnameCommand(), buildUnameCommand(), buildCheckCommand('0.0.0')])
+  })
+
+  it('retries a timed-out windows probe once in a fresh session', async () => {
+    const calls: { remote: string; timeoutMs?: number }[] = []
+    let windowsProbeCalls = 0
+    const runner: RemoteRunner = (_command, args, options) => {
+      const remote = args[args.length - 1]!
+      calls.push({
+        remote,
+        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      })
+      if (remote === buildUnameCommand()) {
+        return Promise.resolve({ code: 1, stdout: '', stderr: 'not recognized' })
+      }
+      if (remote === buildWindowsProbeCommand()) {
+        windowsProbeCalls += 1
+        return Promise.resolve(
+          windowsProbeCalls === 1
+            ? {
+                code: null,
+                stdout: '',
+                stderr: '',
+                timedOut: true,
+                timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
+              }
+            : { code: 0, stdout: 'UNIVERSE_REMOTE_OS=Windows_NT.AMD64\r\n', stderr: '' },
+        )
+      }
+      return Promise.resolve({ code: 3, stdout: '', stderr: '' })
+    }
+    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
+    await expect(deployer.checkRemoteServer('user@host')).resolves.toEqual({
+      state: 'not-running',
+    })
+    expect(calls).toEqual([
+      { remote: buildUnameCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
+      { remote: buildWindowsProbeCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
+      { remote: buildWindowsProbeCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
+      { remote: buildWindowsCheckCommand('0.0.0'), timeoutMs: REMOTE_CHECK_TIMEOUT_MS },
+    ])
   })
 
   it('reports the windows probe timeout as the failure reason', async () => {
+    const commands: string[] = []
     const runner: RemoteRunner = (_command, args) => {
       const remote = args[args.length - 1]!
+      commands.push(remote)
       if (remote === buildUnameCommand()) {
         return Promise.resolve({ code: 1, stdout: '', stderr: 'uname: not found' })
       }
@@ -872,11 +951,18 @@ describe('RemoteDeployer platform probing', () => {
     await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
       `failed to probe remote platform: uname did not identify the OS (uname: not found); windows probe timed out after ${REMOTE_PROBE_TIMEOUT_MS}ms`,
     )
+    expect(commands).toEqual([
+      buildUnameCommand(),
+      buildWindowsProbeCommand(),
+      buildWindowsProbeCommand(),
+    ])
   })
 
   it('throws failed-to-probe when neither uname nor the windows probe identify the host', async () => {
+    const commands: string[] = []
     const runner: RemoteRunner = (_command, args) => {
       const remote = args[args.length - 1]!
+      commands.push(remote)
       if (remote === buildUnameCommand()) {
         return Promise.resolve({ code: 1, stdout: '', stderr: 'uname: not found' })
       }
@@ -887,6 +973,8 @@ describe('RemoteDeployer platform probing', () => {
     await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
       'failed to probe remote platform: uname did not identify the OS (uname: not found); windows probe did not report UNIVERSE_REMOTE_OS (exit 0)',
     )
+    // Non-timeout failures are not retried.
+    expect(commands).toEqual([buildUnameCommand(), buildWindowsProbeCommand()])
   })
 
   it('caches the probe result per authority (no second uname)', async () => {

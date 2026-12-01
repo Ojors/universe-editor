@@ -147,9 +147,14 @@ win32 整体 toLowerCase），但**所有拿它做字符串前缀匹配的对侧
 ## 4. Windows 远端主机
 
 **平台探测状态机**（`remoteDeploy.ts` 的 `_ensurePlatform`，per-authority 缓存）：先跑 `uname -sm`
-（`MINGW` / `MSYS` / `CYGWIN` → windows，`Linux` / `Darwin` → posix），失败再退到
+（`Linux` / `Darwin` → posix；`MINGW` / `MSYS` / `CYGWIN` → 判定为 git-bash 直接拒绝，见下），失败再退到
 `cmd /c "echo UNIVERSE_REMOTE_OS=%OS%.%PROCESSOR_ARCHITECTURE%"`（cmd 与 PowerShell 两种默认 shell 都能执行）；
 `AMD64` → x64、`ARM64` → arm64。
+
+**探测超时重试**：单条只读探测命令（uname / windows probe）超时后，立即用新的 ssh 进程重试一次；非超时失败不重试，
+两次都超时才报 `failed to probe remote platform`。这针对编辑器重启后首个 ssh 会话「已认证但静默」的瞬时故障
+（实测新会话 1–3s 恢复）；代价是传输真正不可达时探测失败最多推迟到约 60–90s。start/stop/deploy 等有副作用的
+命令永不自动重试。
 
 **命令契约与 git-bash 拒绝**：所有 Windows 远端命令是单条 `cmd /d /s /c "<body>"`，body 禁双引号、禁 `$`、
 禁反引号，行首必须 `cd /d %USERPROFILE%&`（Win32-OpenSSH 对 admin 会话初始 cwd 是 System32，本机非 admin

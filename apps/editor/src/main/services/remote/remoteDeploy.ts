@@ -24,7 +24,8 @@
  *  timeoutMs: a hung ssh to an unresponsive tunnel backend must surface as a
  *  failure, never as an indefinitely spinning "connecting…" window. A timeout is
  *  NOT the same as "not deployed" — it is reported as `error` so the reconnect
- *  logic keeps the transparent path instead of redeploying.
+ *  logic keeps the transparent path instead of redeploying. Idempotent probe
+ *  reads get one fresh-ssh retry on timeout; mutating calls never retry.
  *--------------------------------------------------------------------------------------------*/
 
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -67,6 +68,9 @@ export const REMOTE_PROBE_TIMEOUT_MS = 30_000
 export const REMOTE_CHECK_TIMEOUT_MS = 30_000
 export const REMOTE_START_TIMEOUT_MS = 60_000
 export const REMOTE_STOP_TIMEOUT_MS = 30_000
+// A timed-out read may be a silent session rather than a dead transport: an
+// established-but-silent ssh session recovers in a fresh ssh process.
+const CONTROL_READ_TIMEOUT_ATTEMPTS = 2
 // Data-plane fallback (tar/scp and scripted installs); control-plane calls must
 // pass their own bounded timeoutMs.
 const LONG_COMMAND_TIMEOUT_MS = 600_000
@@ -859,14 +863,36 @@ export class RemoteDeployer {
     }
   }
 
+  private _runSshReadWithTimeoutRetry(
+    authority: string,
+    label: string,
+    remoteCommand: string,
+    timeoutMs: number,
+  ): Promise<RemoteRunResult> {
+    const run = (): Promise<RemoteRunResult> =>
+      this._runner('ssh', sshCommandArgs(authority, remoteCommand), { timeoutMs })
+    return run().then((first) => {
+      if (!first.timedOut) return first
+      this._logger.warn(
+        `[remote:${authority}] ${label} timed out after ${first.timeoutMs ?? timeoutMs}ms ` +
+          `(attempt 1/${CONTROL_READ_TIMEOUT_ATTEMPTS}); retrying with a fresh ssh session`,
+      )
+      return run()
+    })
+  }
+
   private async _ensurePlatform(authority: string): Promise<ResolvedRemotePlatform> {
     const cached = this._platformCache.get(authority)
     if (cached) return cached
-    const unameResult = await this._runner('ssh', sshCommandArgs(authority, buildUnameCommand()), {
-      timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
-    })
-    // A timed-out uname means the transport itself is silent: probing again over
-    // the same transport would just burn another full budget.
+    const unameResult = await this._runSshReadWithTimeoutRetry(
+      authority,
+      'uname probe',
+      buildUnameCommand(),
+      REMOTE_PROBE_TIMEOUT_MS,
+    )
+    // The retry above already used a fresh ssh process; a second timeout means the
+    // transport itself is silent. Do not fall through to the windows probe: a
+    // timeout says nothing about the remote shell and would burn another budget.
     if (unameResult.timedOut) {
       throw new Error(
         `failed to probe remote platform: uname probe timed out after ${unameResult.timeoutMs}ms`,
@@ -890,10 +916,11 @@ export class RemoteDeployer {
       resolved = { platform: 'posix', uname: unameResult.stdout }
       this._logger.info(`[remote:${authority}] remote platform 'posix' (probe: uname '${uname}')`)
     } else {
-      const probe = await this._runner(
-        'ssh',
-        sshCommandArgs(authority, buildWindowsProbeCommand()),
-        { timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
+      const probe = await this._runSshReadWithTimeoutRetry(
+        authority,
+        'windows probe',
+        buildWindowsProbeCommand(),
+        REMOTE_PROBE_TIMEOUT_MS,
       )
       const match = /UNIVERSE_REMOTE_OS=Windows_NT\.(\S+)/.exec(probe.stdout)
       if (match?.[1]) {
