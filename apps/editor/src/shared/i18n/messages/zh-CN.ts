@@ -1564,6 +1564,8 @@ export const ZH_CN_MESSAGES: MessageMap = {
     '输入 leader 或编辑器内核的多键前缀（g / z / [ / ]、操作符、i/a 文本对象）后停顿片刻，在屏幕底部列出可继续输入的按键。补全弹窗可见时不显示。',
   'settings.vim.useSystemClipboard.description':
     '编辑器 Vim 的无名寄存器与系统剪贴板同步：y/d/c 写入剪贴板，p/P 从剪贴板粘贴。',
+  'settings.vim.deleteCharToBlackHole.description':
+    '未显式选择寄存器时，Normal 模式的 `x` / `X`（以及 `Delete`）删除的内容写入黑洞寄存器，不再覆盖无名寄存器、编号寄存器和小删除寄存器；显式指定的寄存器（如 `"a`、`"+`）仍然生效。',
   'settings.vim.multiCursor.ctrlD.description':
     '编辑器 Normal 模式下 Ctrl+D 的行为。scroll 保持 Vim 的半页下滚；addNext 改为选中下一个匹配（`gb` 始终执行此操作）。`vim.keymap` 中带 surfaces: ["editor"] 的 `ctrl+d` 映射优先于两者。',
   'settings.vim.multiCursor.ctrlD.scroll': '半页下滚',

@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { resetVimRegisterForTests, getVimRegister } from '../vimRegisters.js'
+import { getVimRegister, resetVimRegisterForTests, setVimRegister } from '../vimRegisters.js'
 import { resetVimSessionForTests } from '../vimSession.js'
 import { createVimHarness } from './fakeVimEditor.js'
 
@@ -210,6 +210,74 @@ describe('registers', () => {
     })
     h.keys('p')
     await vi.waitFor(() => expect(h.fake.lines()).toEqual(['aEXTb']))
+  })
+})
+
+describe('delete-char black-hole register', () => {
+  it('sends Normal-mode x / X / Delete to the black hole when enabled', () => {
+    const h = createVimHarness(['abcd'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+    })
+    setVimRegister({ text: 'keep', linewise: false })
+    h.fake.setCursor(1, 2)
+    h.keys('x')
+    expect(h.fake.lines()).toEqual(['acd'])
+    h.keys('X')
+    expect(h.fake.lines()).toEqual(['cd'])
+    h.keys('<Del>')
+    expect(h.fake.lines()).toEqual(['d'])
+    expect(getVimRegister()).toEqual({ text: 'keep', linewise: false })
+  })
+
+  it('still honors an explicit register when enabled', () => {
+    const h = createVimHarness(['abc'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+    })
+    h.keys('"ax')
+    expect(h.fake.lines()).toEqual(['bc'])
+    expect(getVimRegister('a')).toEqual({ text: 'a', linewise: false })
+  })
+
+  it('still writes the system clipboard for an explicit "+ register', () => {
+    const clipboard = {
+      readText: vi.fn(async () => ''),
+      writeText: vi.fn(async () => undefined),
+    }
+    const h = createVimHarness(['abc'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+      controller: { clipboard },
+    })
+    h.keys('"+x')
+    expect(clipboard.writeText).toHaveBeenCalledWith('a')
+  })
+
+  it('keeps the standard Vim behavior when disabled', () => {
+    const h = createVimHarness(['abc'])
+    h.keys('x')
+    expect(getVimRegister()).toEqual({ text: 'a', linewise: false })
+  })
+
+  it('takes effect after a runtime configuration change', () => {
+    const h = createVimHarness(['abc'])
+    h.keys('x')
+    expect(getVimRegister()).toEqual({ text: 'a', linewise: false })
+    setVimRegister({ text: 'keep', linewise: false })
+    h.config.set('vim.deleteCharToBlackHole', true)
+    h.config.fire('vim.deleteCharToBlackHole')
+    h.keys('x')
+    expect(h.fake.lines()).toEqual(['c'])
+    expect(getVimRegister()).toEqual({ text: 'keep', linewise: false })
+  })
+
+  it('keeps the black hole when repeating with .', () => {
+    const h = createVimHarness(['abcd'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+    })
+    setVimRegister({ text: 'keep', linewise: false })
+    h.keys('x')
+    h.keys('.')
+    expect(h.fake.lines()).toEqual(['cd'])
+    expect(getVimRegister()).toEqual({ text: 'keep', linewise: false })
   })
 })
 

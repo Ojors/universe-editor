@@ -298,6 +298,7 @@ export function createVimEditorController(
   let surfaceEnabled = configService.get<boolean>('vim.surfaces.editor') !== false
   let autoSwitchInputMethod = configService.get<boolean>('vim.autoSwitchInputMethod') !== false
   let useSystemClipboard = configService.get<boolean>('vim.useSystemClipboard') === true
+  let deleteCharToBlackHole = configService.get<boolean>('vim.deleteCharToBlackHole') === true
   let textFocused = false
   const disposables: IDisposable[] = []
 
@@ -857,7 +858,8 @@ export function createVimEditorController(
     'enter-insert': (command) => edits.enterInsert(command.placement),
     'exit-insert': () => finishInsertSession(),
     'delete-char'(command, { register }) {
-      if (!edits.deleteChars(command.count, command.backward, register)) commandFailed = true
+      const target = deleteCharToBlackHole && register === null ? '_' : register
+      if (!edits.deleteChars(command.count, command.backward, target)) commandFailed = true
     },
     'substitute-char'(command, { register }) {
       if (!edits.substituteChar(command.count, register)) commandFailed = true
@@ -1334,6 +1336,9 @@ export function createVimEditorController(
     configService.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('vim.useSystemClipboard')) {
         useSystemClipboard = configService.get<boolean>('vim.useSystemClipboard') === true
+      }
+      if (event.affectsConfiguration('vim.deleteCharToBlackHole')) {
+        deleteCharToBlackHole = configService.get<boolean>('vim.deleteCharToBlackHole') === true
       }
       if (event.affectsConfiguration('vim.keymap')) {
         prefixTables = buildPrefixTables(readCoreOverrides())

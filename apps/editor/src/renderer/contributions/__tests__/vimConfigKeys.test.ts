@@ -16,6 +16,7 @@ const EDITOR_CORE_ONLY_KEYS = [
   'vim.searchCaseSensitivity',
   'vim.highlightSearch',
   'vim.useSystemClipboard',
+  'vim.deleteCharToBlackHole',
   'vim.prompt.defaultMode',
 ]
 

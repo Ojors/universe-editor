@@ -394,6 +394,14 @@ export class SettingsContribution extends Disposable implements IWorkbenchContri
               'Sync the editor Vim unnamed register with the system clipboard: y/d/c write to it, p/P paste from it.',
             ),
           },
+          'vim.deleteCharToBlackHole': {
+            type: 'boolean',
+            default: false,
+            description: localize(
+              'settings.vim.deleteCharToBlackHole.description',
+              'Send Normal-mode `x` / `X` (and `Delete`) to the black-hole register when no register is chosen, so they no longer overwrite the unnamed, numbered or small-delete registers. An explicit register such as `"a`, `"+` or `"_` still applies.',
+            ),
+          },
           'vim.multiCursor.ctrlD': {
             type: 'string',
             default: 'scroll',

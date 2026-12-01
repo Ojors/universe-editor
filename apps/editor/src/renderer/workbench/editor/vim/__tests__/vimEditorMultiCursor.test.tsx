@@ -3,7 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { beforeEach, describe, expect, it } from 'vitest'
-import { getVimRegister, resetVimRegisterForTests } from '../vimRegisters.js'
+import { getVimRegister, resetVimRegisterForTests, setVimRegister } from '../vimRegisters.js'
 import { resetVimSessionForTests } from '../vimSession.js'
 import type { VimEditorSelection, VimPosition } from '../vimTypes.js'
 import { createVimHarness, type createTextEditor } from './fakeVimEditor.js'
@@ -97,6 +97,28 @@ describe('multi-cursor x / s / ~', () => {
     setCarets(h.fake, { line: 1, column: 1 }, { line: 2, column: 1 })
     h.keys('~')
     expect(h.fake.lines()).toEqual(['Abc', 'Def'])
+  })
+
+  it('keeps the unnamed register at carets with the black-hole option', () => {
+    const h = createVimHarness(['abc', 'def'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+    })
+    setCarets(h.fake, { line: 1, column: 1 }, { line: 2, column: 1 })
+    setVimRegister({ text: 'keep', linewise: false })
+    h.keys('x')
+    expect(h.fake.lines()).toEqual(['bc', 'ef'])
+    expect(getVimRegister()).toEqual({ text: 'keep', linewise: false })
+  })
+
+  it('keeps the unnamed register for a non-empty selection with the black-hole option', () => {
+    const h = createVimHarness(['abc def'], {
+      config: { 'vim.deleteCharToBlackHole': true },
+    })
+    setRanges(h.fake, range(1, 1, 4))
+    setVimRegister({ text: 'keep', linewise: false })
+    h.keys('x')
+    expect(h.fake.lines()).toEqual([' def'])
+    expect(getVimRegister()).toEqual({ text: 'keep', linewise: false })
   })
 })
 
