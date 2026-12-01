@@ -1,6 +1,6 @@
 # apps/editor/src/renderer/services/editor/CLAUDE.md
 
-renderer 编辑器运行时的家：`EditorInput` 家族（本目录 27 个 `*Input.ts`）、打开/关闭/恢复路径、`EditorService`（`IEditorService` 实现）与 `EditorGroup`。本文是**身份约定 + 打开路径**的上下文地图（动手前通读）；身份碰撞的完整复盘见 [cases-editor-input-identity.md](cases-editor-input-identity.md)。
+renderer 编辑器运行时的家：`EditorInput` 家族（本目录 28 个 `*Input.ts`）、打开/关闭/恢复路径、`EditorService`（`IEditorService` 实现）与 `EditorGroup`。本文是**身份约定 + 打开路径**的上下文地图（动手前通读）；身份碰撞的完整复盘见 [cases-editor-input-identity.md](cases-editor-input-identity.md)。
 
 > ⚠️ 第一原则：**新增任何 `EditorInput` 一律先想 id 命名空间**。同一份内容被两种视图打开（源文件 vs 预览 / diff / merge / 图片…）时，身份必须分开，否则被 `openEditor` 去重成一个 tab。
 
@@ -25,7 +25,7 @@ renderer 编辑器运行时的家：`EditorInput` 家族（本目录 27 个 `*In
 - `EditorService.ts` / `EditorGroupsService.ts` / `EditorGroup.ts` —— `IEditorService` 实现、分组模型、去重（`EditorService.ts:146`）。
 - `EditorResolverService.ts` + `FileEditorRegistry.ts` + `EditorComponentRegistry.ts` —— 扩展名/scheme → `EditorInput` 与挂载组件的注册表。
 - `FileEditorInput.ts` / `UntitledEditorInput.ts` —— 源文件与未命名；`EditorViewStateCache.ts` / `MarkdownPreviewViewStateCache.ts` —— 每 input 的视图状态快照。
-- 各视图 input：`DiffEditorInput.ts` / `MergeEditorInput.ts` / `MarkdownPreviewInput.ts` / `HtmlPreviewInput.ts` / `ImageEditorInput.ts` / `DocEditorInput.ts` / `WebviewDiffInput.ts` / `WebviewPanelInput.ts` / `CustomEditorInput.ts` / `SettingsEditorInput.ts` / `KeybindingsEditorInput.ts` / `WelcomeEditorInput.ts` / `ReleaseNotesInput.ts` / `SchemaViewerInput.ts` / `TerminalEditorInput.ts` / `GitGraphEditorInput.ts` / `PerforceGraphEditorInput.ts` / `SwarmReviewEditorInput.ts` / `SwarmDiffEditorInput.ts` / `ProcessExplorerInput.ts` / `AiSettingsEditorInput.ts` / `StartupPerformanceInput.ts` / `InteractionPerformanceInput.ts`。
+- 各视图 input：`DiffEditorInput.ts` / `MergeEditorInput.ts` / `TextSnapshotInput.ts` / `MarkdownPreviewInput.ts` / `HtmlPreviewInput.ts` / `ImageEditorInput.ts` / `DocEditorInput.ts` / `WebviewDiffInput.ts` / `WebviewPanelInput.ts` / `CustomEditorInput.ts` / `SettingsEditorInput.ts` / `KeybindingsEditorInput.ts` / `WelcomeEditorInput.ts` / `ReleaseNotesInput.ts` / `SchemaViewerInput.ts` / `TerminalEditorInput.ts` / `GitGraphEditorInput.ts` / `PerforceGraphEditorInput.ts` / `SwarmReviewEditorInput.ts` / `SwarmDiffEditorInput.ts` / `ProcessExplorerInput.ts` / `AiSettingsEditorInput.ts` / `StartupPerformanceInput.ts` / `InteractionPerformanceInput.ts`。
 - helper：`cloneEditorInput.ts` / `closeEditorWithConfirm.ts` / `activeTextEditor.ts` / `editorResourceAccessor.ts` / `revealEditorInGroups.ts` / `revealEditorPosition.ts` / `openInLockAwareGroup.ts` / `openTarget.ts` / `openWithTarget.ts` / `openDoc.ts` / `fileTextModelService.ts` / `diffModelCache.ts` / `largeFileGuard.ts` / `leadingBom.ts` / `minimalModelEdit.ts` / `selfWriteRegistry.ts` / `RecentTargetsService.ts` / `docOutline.ts` / `docRegistry.ts` / `findWordAtCursor.ts` / `imageFileTypes.ts`。
 - `WebviewFocusRegistry.ts` —— 异步注册的 custom editor 的 pending-focus 队列（见 `workbench/webview/CLAUDE.md` 坑 8）。
 

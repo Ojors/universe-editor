@@ -26,6 +26,7 @@ import {
   type ActivateGroupFocusContext,
 } from '../services/editor/activateGroupAndFocus.js'
 import { DiffEditorInput } from '../services/editor/DiffEditorInput.js'
+import { TextSnapshotInput } from '../services/editor/TextSnapshotInput.js'
 import { DiffEditorRegistry } from '../services/editor/DiffEditorRegistry.js'
 import { FileEditorInput } from '../services/editor/FileEditorInput.js'
 import { WebviewDiffInput } from '../services/editor/WebviewDiffInput.js'
@@ -202,6 +203,110 @@ export class OpenDiffAction extends Action2 {
       if (existing instanceof DiffEditorInput) {
         existing.setTracksSessionChanges(false)
         existing.update(payload.original, payload.modified, payload.liveModified ?? false)
+        side.openEditor(existing, { activate: true, pinned, preserveFocus })
+        if (!preserveFocus) revealExistingDiff(focusContext, side, existing)
+        return
+      }
+      openInLockAwareGroup(groups, createInput(), { activate: true, pinned, preserveFocus }, side)
+      return
+    }
+
+    const services = openTargetServicesFrom(accessor)
+    const input = createInput()
+    void openFreshInputWithTarget(services, input, target, { pinned, preserveFocus }).then(
+      (result) => {
+        if (result.handled) return
+        if (!input.isDisposed) input.dispose()
+        openDefault()
+      },
+    )
+  }
+}
+
+/**
+ * Payload for `_workbench.openTextSnapshot` — opens a read-only in-memory tab
+ * showing one side of a diff that has no working-tree file (a file added by a
+ * historical commit, a Swarm revision, …). Used instead of `openDiff` when the
+ * left side would be blank, so the user sees the new content alone.
+ */
+export interface OpenTextSnapshotPayload {
+  readonly title: string
+  readonly content: string
+  /** Real file path used only to infer the language (never read from disk). */
+  readonly fileName: string
+  /** Stable identity; reopening with the same key refreshes the same tab. */
+  readonly key: string
+  readonly pinned?: boolean
+  readonly preserveFocus?: boolean
+  /** Group the snapshot belongs to; omitted = the open target. */
+  readonly groupId?: number
+  /** Where to open: omitted = the resolved group / open-target path. */
+  readonly openTarget?: TargetedOpen
+}
+
+export class OpenTextSnapshotAction extends Action2 {
+  static readonly ID = '_workbench.openTextSnapshot'
+
+  constructor() {
+    super({
+      id: OpenTextSnapshotAction.ID,
+      title: localize2('action.diff.openTextSnapshot', 'Open Text Snapshot'),
+    })
+  }
+
+  override run(accessor: ServicesAccessor, payload: OpenTextSnapshotPayload): void {
+    const groups = accessor.get(IEditorGroupsService)
+    const inst = accessor.get(IInstantiationService)
+    // Snapshot before any async fallback: the accessor dies at the first await.
+    const focusContext: ActivateGroupFocusContext = {
+      groups,
+      contextKeyService: accessor.get(IContextKeyService),
+      windowFocus: accessor.get(IWindowFocusService),
+    }
+    const explicitGroup =
+      payload.groupId !== undefined ? groups.getGroup(payload.groupId) : undefined
+    const targetGroup = resolveDiffTargetGroup(groups, payload.groupId)
+    const id = `textSnapshot:${payload.key}`
+    const pinned = payload.pinned ?? false
+    const preserveFocus = payload.preserveFocus ?? false
+
+    const createInput = (): TextSnapshotInput =>
+      inst.createInstance(
+        TextSnapshotInput,
+        payload.title,
+        payload.content,
+        payload.fileName,
+        payload.key,
+      )
+
+    const openDefault = (): void => {
+      const existing = targetGroup.editors.find((e) => e.id === id)
+      if (existing instanceof TextSnapshotInput) {
+        existing.update(payload.title, payload.content)
+        targetGroup.openEditor(existing, { activate: true, pinned, preserveFocus })
+        if (!preserveFocus) revealExistingDiff(focusContext, targetGroup, existing)
+        return
+      }
+
+      const group =
+        explicitGroup !== undefined && !explicitGroup.isLocked
+          ? explicitGroup
+          : groups.activeGroupForOpen
+      group.openEditor(createInput(), { activate: true, pinned, preserveFocus })
+      if (group !== targetGroup && !preserveFocus) groups.activateGroup(group)
+    }
+
+    const target = payload.openTarget
+    if (target === undefined) {
+      openDefault()
+      return
+    }
+
+    if (target === 'side') {
+      const side = ensureSideGroup(groups)
+      const existing = side.editors.find((e) => e.id === id)
+      if (existing instanceof TextSnapshotInput) {
+        existing.update(payload.title, payload.content)
         side.openEditor(existing, { activate: true, pinned, preserveFocus })
         if (!preserveFocus) revealExistingDiff(focusContext, side, existing)
         return

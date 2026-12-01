@@ -50,6 +50,39 @@ function makeRepo(): { repoDir: string; firstHash: string; secondHash: string } 
   return { repoDir, firstHash, secondHash }
 }
 
+/** Two commits; `second` adds `added.ts` and edits a.ts. */
+function makeAddedFileRepo(): { repoDir: string; secondHash: string } {
+  const repoDir = realpathSync.native(mkTempDir('universe-editor-e2e-gvc-add-'))
+  git(repoDir, 'init')
+  git(repoDir, 'config', 'user.email', 'e2e@example.com')
+  git(repoDir, 'config', 'user.name', 'E2E')
+  writeFileSync(join(repoDir, 'a.ts'), 'const a = 1\n', 'utf8')
+  git(repoDir, 'add', '-A')
+  git(repoDir, 'commit', '-m', 'first')
+  writeFileSync(join(repoDir, 'added.ts'), 'export const added = 1\n', 'utf8')
+  writeFileSync(join(repoDir, 'a.ts'), 'const a = 2\n', 'utf8')
+  git(repoDir, 'add', '-A')
+  git(repoDir, 'commit', '-m', 'second')
+  return { repoDir, secondHash: git(repoDir, 'rev-parse', 'HEAD') }
+}
+
+async function launchRestored(userDataDir: string, repoDir: string) {
+  const app = await launchCoreGitApp({ userDataDir, extraArgs: [repoDir] })
+  const page = await app.firstWindow()
+  await page.waitForLoadState('domcontentloaded')
+  await page.waitForFunction(() =>
+    Boolean((window as unknown as Record<string, unknown>)['__E2E__']),
+  )
+  await evaluateWhenRestored(page)
+  await expect
+    .poll(() => page.evaluate(() => window.__E2E__!.getScmSourceControlCount()), {
+      timeout: 60_000,
+      message: 'git extension should register a source control',
+    })
+    .toBeGreaterThan(0)
+  return { app, page }
+}
+
 test.describe('@p1 git view commit', () => {
   test('git.viewCommit surfaces the Commit Changes view with one row per changed file', async () => {
     // Cold boot + git extension activation in a real repo is heavy on Windows CI.
@@ -220,6 +253,67 @@ test.describe('@p1 git view commit', () => {
       // Ctrl+click a second row compares the two commits (title shows "↔").
       await secondRow.click({ modifiers: ['Control'] })
       await expect(title).toContainText('↔', { timeout: 30_000 })
+    } finally {
+      await closeApp(app)
+    }
+  })
+
+  test('clicking a file the commit added opens a read-only text snapshot, not a blank-left diff', async () => {
+    test.setTimeout(120_000)
+
+    const userDataDir = makeUserDataDir()
+    const { repoDir, secondHash } = makeAddedFileRepo()
+    const { app, page } = await launchRestored(userDataDir, repoDir)
+
+    try {
+      await page.evaluate(
+        ({ uri, hash }) => window.__E2E__!.runCommand('git.viewCommit', uri, hash),
+        { uri: `file:///${join(repoDir, 'a.ts').replace(/\\/g, '/')}`, hash: secondHash },
+      )
+
+      const view = page.locator('[data-testid="commitChanges-view"]')
+      await expect(view).toBeVisible({ timeout: 30_000 })
+      await expect(view.locator('[data-row-key^="file:"]')).toHaveCount(2)
+
+      await view.locator('[data-row-key="file:added.ts"]').click()
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorTypeId()), {
+          timeout: 30_000,
+          message: 'an added file should open as a text snapshot',
+        })
+        .toBe('textSnapshot')
+    } finally {
+      await closeApp(app)
+    }
+  })
+
+  test('opening changes for an untracked file opens the source file', async () => {
+    test.setTimeout(120_000)
+
+    const userDataDir = makeUserDataDir()
+    const repoDir = realpathSync.native(mkTempDir('universe-editor-e2e-gvc-untracked-'))
+    git(repoDir, 'init')
+    git(repoDir, 'config', 'user.email', 'e2e@example.com')
+    git(repoDir, 'config', 'user.name', 'E2E')
+    writeFileSync(join(repoDir, 'a.ts'), 'const a = 1\n', 'utf8')
+    git(repoDir, 'add', '-A')
+    git(repoDir, 'commit', '-m', 'first')
+    const untracked = join(repoDir, 'new.ts')
+    writeFileSync(untracked, 'export const fresh = 1\n', 'utf8')
+
+    const { app, page } = await launchRestored(userDataDir, repoDir)
+
+    try {
+      await page.evaluate((path) => window.__E2E__!.runCommand('git.openChange', path), untracked)
+
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorTypeId()), {
+          timeout: 30_000,
+          message: 'an untracked file should open as its source file',
+        })
+        .toBe('file')
+      const uri = await page.evaluate(() => window.__E2E__!.getActiveEditorUri())
+      expect(uri?.replace(/\\/g, '/')).toContain('/new.ts')
     } finally {
       await closeApp(app)
     }

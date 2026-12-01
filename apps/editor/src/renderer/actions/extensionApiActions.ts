@@ -14,6 +14,7 @@ import {
   IConfigurationService,
   IContextKeyService,
   IEditorGroupsService,
+  IEditorResolverService,
   IHostService,
   IInstantiationService,
   ILifecycleService,
@@ -164,6 +165,16 @@ export interface OpenFileOptions {
   readonly groupId?: number
   /** Where to open: omitted = the resolved group / open-target path. */
   readonly openTarget?: TargetedOpen
+  /** Pin the tab (default true, matching the historical behaviour). */
+  readonly pinned?: boolean
+  /** Open as a focus-preserving preview (SCM Space-preview). */
+  readonly preserveFocus?: boolean
+  /**
+   * Resolve the input through `IEditorResolverService` instead of always
+   * creating a FileEditorInput. Needed when the target may belong to a custom
+   * editor (images, spreadsheets) — e.g. opening a newly added workbook.
+   */
+  readonly viaResolver?: boolean
 }
 
 /** Opens a plain file editor for the given fsPath. Backs the Git extension's git.openFile. */
@@ -179,17 +190,27 @@ export class OpenFileAction extends Action2 {
     const groups = accessor.get(IEditorGroupsService)
     const uri = workspaceResourceUri(accessor, fsPath)
     const inst = accessor.get(IInstantiationService)
+    // Resolved synchronously: the accessor dies at the first await, and the
+    // targeted-open fallback below runs later.
+    const resolver = options?.viaResolver ? accessor.get(IEditorResolverService) : undefined
+    const pinned = options?.pinned ?? true
+    const preserveFocus = options?.preserveFocus === true
+
+    const createInput = (): EditorInput =>
+      resolver ? resolver.createEditorInput(uri) : inst.createInstance(FileEditorInput, uri)
 
     const openDefault = (): void => {
-      const input = inst.createInstance(FileEditorInput, uri)
+      const input = createInput()
       const explicit = options?.groupId !== undefined ? groups.getGroup(options.groupId) : undefined
       const honored = explicit !== undefined && !explicit.isLocked
       // A locked group never receives a new tab; fall back to the lock-aware open
       // target exactly like EditorService.openEditor, surfacing the group we were
       // routed to (an honored explicit group needs no activation).
       const targetGroup = honored ? explicit : groups.activeGroupForOpen
-      targetGroup.openEditor(input, { activate: true, pinned: true })
-      if (!honored && targetGroup !== groups.openTargetGroup) groups.activateGroup(targetGroup)
+      targetGroup.openEditor(input, { activate: !preserveFocus, pinned, preserveFocus })
+      if (!honored && !preserveFocus && targetGroup !== groups.openTargetGroup) {
+        groups.activateGroup(targetGroup)
+      }
     }
 
     const target = options?.openTarget
@@ -202,19 +223,22 @@ export class OpenFileAction extends Action2 {
     const existing = findExistingFileEditor(groups, services.uriIdentity, uri)
     if (existing) {
       void openExistingInputWithTarget(services, existing.editor, existing.group, target, {
-        pinned: true,
+        pinned,
+        preserveFocus,
       }).then((result) => {
         if (!result.handled) openDefault()
       })
       return
     }
 
-    const input = inst.createInstance(FileEditorInput, uri)
-    void openFreshInputWithTarget(services, input, target, { pinned: true }).then((result) => {
-      if (result.handled) return
-      if (!input.isDisposed) input.dispose()
-      openDefault()
-    })
+    const input = createInput()
+    void openFreshInputWithTarget(services, input, target, { pinned, preserveFocus }).then(
+      (result) => {
+        if (result.handled) return
+        if (!input.isDisposed) input.dispose()
+        openDefault()
+      },
+    )
   }
 }
 

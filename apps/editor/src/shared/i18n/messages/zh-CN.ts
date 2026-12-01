@@ -1127,6 +1127,7 @@ export const ZH_CN_MESSAGES: MessageMap = {
   'action.zoomOut.title': '缩小',
   'action.zoomReset.title': '重置缩放',
   'action.diff.openDiff': '打开差异对比',
+  'action.diff.openTextSnapshot': '打开文本快照',
   'action.diff.openWebviewDiff': '打开 Webview 差异对比',
   'action.editor.closeChange.title': '关闭更改速览',
   'action.editor.showChange.title': '显示更改',

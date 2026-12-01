@@ -240,8 +240,14 @@ export function SessionChangesView() {
 
 function useOpenChange(): (c: SessionFileChange, preview: boolean, target?: OpenTarget) => void {
   const inst = useService(IInstantiationService)
+  const resolver = useService(IEditorResolverService)
   const createInput = useCallback(
     (c: SessionFileChange) => {
+      // A file created during the session has no baseline to compare against;
+      // open the real file instead of a blank-left diff.
+      if (c.status === 'added') {
+        return resolver.createEditorInput(c.uri)
+      }
       const input = inst.createInstance(
         DiffEditorInput,
         c.uri,
@@ -256,7 +262,7 @@ function useOpenChange(): (c: SessionFileChange, preview: boolean, target?: Open
       input.setTracksSessionChanges(true)
       return input
     },
-    [inst],
+    [inst, resolver],
   )
   return useOpenDiffEditor(createInput)
 }

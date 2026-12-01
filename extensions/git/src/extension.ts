@@ -621,6 +621,20 @@ function registerGitCommands(
         | { pinned?: boolean; preserveFocus?: boolean; openTarget?: 'side' | 'newWindow' }
         | undefined
       const content = await getGitGraphFileDiffContent(req.root ?? graph.current, req, log)
+      // Added in this commit/compare: there is no left side to show. Open the
+      // blob as a read-only one-pane snapshot instead of a blank-left diff.
+      if (req.status.charAt(0) === 'A') {
+        await commands.executeCommand('_workbench.openTextSnapshot', {
+          title: content.title,
+          content: content.modified,
+          fileName: req.path,
+          key: `git-graph:${req.root ?? graph.current}:${req.toHash}:${req.path}`,
+          pinned: options?.pinned ?? false,
+          preserveFocus: options?.preserveFocus ?? false,
+          ...(options?.openTarget ? { openTarget: options.openTarget } : {}),
+        })
+        return
+      }
       await commands.executeCommand('_workbench.openDiff', {
         title: content.title,
         originalUri: pathToFileURL(content.path).href,
@@ -881,10 +895,14 @@ function registerGitCommands(
           | undefined
         ),
       ]
-      const path = resourcePath(arg)
+      // The renderer's unified Open Changes command delegates with a bare host
+      // fsPath, while SCM rows pass `{ resourceUri }`; accept both and route the
+      // resolved path through the longest-prefix repo lookup (a bare string
+      // would otherwise fall back to the active repo and misroute submodules).
+      const path = normalizeUriArg(resourcePath(arg) ?? arg)
       if (!path) return
       return mgr
-        .resolveRepo(arg)
+        .resolveRepo({ resourceUri: path })
         ?.openChange(
           path,
           options?.pinned ?? false,

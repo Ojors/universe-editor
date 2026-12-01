@@ -720,6 +720,25 @@ describe('git-graph.openFileDiff', () => {
       expect.objectContaining({ pinned: true, openTarget: 'side' }),
     )
   })
+
+  it('opens an added file as a text snapshot instead of a blank-left diff', async () => {
+    const commands = makeCommands(() => fakeRepo(ROOT))
+    mockBlobContents()
+
+    await commands.get('git-graph.openFileDiff')?.({ ...REQ, status: 'A' })
+
+    expect(mocks.executeCommand).toHaveBeenCalledWith(
+      '_workbench.openTextSnapshot',
+      expect.objectContaining({
+        content: `content of ${HASH}:src/a.ts`,
+        fileName: 'src/a.ts',
+        key: `git-graph:${ROOT}:${HASH}:src/a.ts`,
+        pinned: false,
+        preserveFocus: false,
+      }),
+    )
+    expect(mocks.executeCommand).not.toHaveBeenCalledWith('_workbench.openDiff', expect.anything())
+  })
 })
 
 describe('git open commands — openTarget forwarding', () => {
@@ -734,6 +753,18 @@ describe('git open commands — openTarget forwarding', () => {
     )
 
     expect(openChange).toHaveBeenCalledWith(FILE, true, false, 'side', undefined)
+  })
+
+  it('git.openChange accepts the bare fsPath the unified renderer command sends', async () => {
+    const openChange = vi.fn(async () => {})
+    const repo = { root: ROOT, refresh: vi.fn(), openChange } as unknown as Repository
+    const mgr = fakeManager(() => repo)
+    const commands = makeCommandsWithManager(mgr)
+
+    await commands.get('git.openChange')?.(FILE)
+
+    expect(mgr.resolveRepo).toHaveBeenCalledWith({ resourceUri: FILE })
+    expect(openChange).toHaveBeenCalledWith(FILE, false, false, undefined, undefined)
   })
 
   it('git.openChange forwards the group the diff belongs to', async () => {

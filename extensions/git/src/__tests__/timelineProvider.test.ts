@@ -297,6 +297,86 @@ describe('git.timeline commands', () => {
     )
   })
 
+  it('opens the adding commit as a text snapshot when the previous blob is missing', async () => {
+    const commands = registeredCommands()
+    mocks.gitExec.mockImplementation((args: string[]) =>
+      Promise.resolve(args[1]?.startsWith('def') ? gitFail() : gitOk('blob')),
+    )
+
+    await commands.get('git.timeline.openDiff')?.({
+      uri: FILE,
+      currentHash: 'abc1234567890',
+      previousHash: 'def0000',
+    })
+
+    expect(mocks.executeCommand).toHaveBeenCalledWith('_workbench.openTextSnapshot', {
+      title: 'a.ts (abc1234)',
+      content: 'blob',
+      fileName: REL,
+      key: `git-timeline:abc1234567890:${REL}`,
+      pinned: false,
+      preserveFocus: false,
+    })
+    expect(mocks.executeCommand).not.toHaveBeenCalledWith('_workbench.openDiff', expect.anything())
+  })
+
+  it('keeps a diff when the previous blob exists but is empty', async () => {
+    const commands = registeredCommands()
+    mocks.gitExec.mockResolvedValue(gitOk(''))
+
+    await commands.get('git.timeline.openDiff')?.({
+      uri: FILE,
+      currentHash: 'abc1234567890',
+      previousHash: 'def0000',
+    })
+
+    expect(mocks.executeCommand).toHaveBeenCalledWith(
+      '_workbench.openDiff',
+      expect.objectContaining({ original: '', modified: '' }),
+    )
+  })
+
+  it('never opens a snapshot when the current blob is unreadable (deleted file)', async () => {
+    const commands = registeredCommands()
+    mocks.gitExec.mockImplementation((args: string[]) =>
+      Promise.resolve(args[1]?.startsWith('def') ? gitOk('old') : gitFail()),
+    )
+
+    await commands.get('git.timeline.openDiff')?.({
+      uri: FILE,
+      currentHash: 'abc1234567890',
+      previousHash: 'def0000',
+    })
+
+    expect(mocks.executeCommand).toHaveBeenCalledWith(
+      '_workbench.openDiff',
+      expect.objectContaining({ original: 'old', modified: '' }),
+    )
+    expect(mocks.executeCommand).not.toHaveBeenCalledWith(
+      '_workbench.openTextSnapshot',
+      expect.anything(),
+    )
+  })
+
+  it('opens the real file for an uncommitted entry on an unborn branch', async () => {
+    const commands = registeredCommands()
+    mocks.gitExec.mockResolvedValue(gitFail())
+    mocks.readFile.mockResolvedValue('working content')
+
+    await commands.get('git.timeline.openDiff')?.({
+      uri: FILE,
+      currentHash: '',
+      previousHash: 'HEAD',
+    })
+
+    expect(mocks.executeCommand).toHaveBeenCalledWith('_workbench.openFile', FILE, {
+      pinned: false,
+      preserveFocus: false,
+      viaResolver: true,
+    })
+    expect(mocks.executeCommand).not.toHaveBeenCalledWith('_workbench.openDiff', expect.anything())
+  })
+
   it('copy commands route through the renderer clipboard command', async () => {
     const commands = registeredCommands()
 

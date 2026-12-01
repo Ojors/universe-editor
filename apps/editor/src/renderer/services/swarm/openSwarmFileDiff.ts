@@ -245,6 +245,22 @@ export async function openSwarmFileDiff(
     }
   }
 
+  const getContent = async (
+    revision: string | null,
+    immutable: boolean,
+  ): Promise<SwarmFileContentResult> => {
+    if (!revision) return { content: '' }
+    return recordPerfPhaseAsync(
+      'swarm.openFileDiff.fetchSide',
+      async () =>
+        (await commands.executeCommand<SwarmFileContentResult>(SwarmCommands.getFileContent, {
+          depotFile: file.depotFile,
+          revision,
+          ...(immutable ? { immutable: true } : {}),
+        } satisfies SwarmFileContentRequest)) ?? { content: '' },
+    )
+  }
+
   const context: SwarmDiffContext = {
     reviewId,
     depotFile: file.depotFile,
@@ -274,23 +290,28 @@ export async function openSwarmFileDiff(
       return
     }
   }
-  const getContent = async (
-    revision: string | null,
-    immutable: boolean,
-  ): Promise<SwarmFileContentResult> => {
-    if (!revision) return { content: '' }
-    return recordPerfPhaseAsync(
-      'swarm.openFileDiff.fetchSide',
-      async () =>
-        (await commands.executeCommand<SwarmFileContentResult>(SwarmCommands.getFileContent, {
-          depotFile: file.depotFile,
-          revision,
-          ...(immutable ? { immutable: true } : {}),
-        } satisfies SwarmFileContentRequest)) ?? { content: '' },
-    )
-  }
   try {
     await recordPerfPhaseAsync('swarm.openFileDiff.total', async () => {
+      // A file added by this review has no left side. Show its latest content
+      // alone (read-only one-pane snapshot) instead of a blank-left diff.
+      if (added && !isSpreadsheetPath(file.path)) {
+        const right = await getContent(modifiedRevision, modifiedImmutable)
+        if (right.error !== undefined) {
+          logger.debug(`openFileDiff ${file.path}: fetch failed, route=error (${right.error})`)
+          onError(right.error)
+          return
+        }
+        await commands.executeCommand('_workbench.openTextSnapshot', {
+          title: `${file.path.split('/').pop() ?? file.path} (Swarm)`,
+          content: right.content,
+          fileName: file.path,
+          key: `swarm:${reviewId}:${file.depotFile}:${rightChange ?? ''}:${rightRev ?? ''}`,
+          pinned: !preview,
+          preserveFocus: preview,
+          ...(targeted ? { openTarget } : {}),
+        })
+        return
+      }
       let original: string
       let modified: string
       if (spreadsheetText) {

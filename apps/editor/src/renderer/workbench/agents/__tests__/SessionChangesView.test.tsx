@@ -200,6 +200,9 @@ function renderView(
       this.opened.push(uri)
       return Promise.resolve()
     },
+    createEditorInput(uri: URI) {
+      return { id: `resolver:${uri.toString()}`, resource: uri } as never
+    },
   }
   const changesObs = observableValue<readonly SessionFileChange[]>('test.changes', changes)
   const sessions = {
@@ -259,6 +262,16 @@ describe('SessionChangesView — preview vs pin', () => {
     const input = editor.opened[0]?.input
     expect(input).toBeInstanceOf(DiffEditorInput)
     expect((input as DiffEditorInput).tracksSessionChanges).toBe(true)
+  })
+
+  it('opens the real file instead of a diff for a file created by the session', async () => {
+    const { editor } = renderView([change('/ws/src/a.ts', 'added')])
+    fireEvent.click(await screen.findByText('a.ts'))
+    await waitFor(() => expect(editor.opened).toHaveLength(1))
+    expect(editor.opened[0]?.input).not.toBeInstanceOf(DiffEditorInput)
+    expect(editor.opened[0]?.input?.id).toContain('resolver:')
+    expect(editor.opened[0]?.options?.pinned).toBe(false)
+    expect(editor.opened[0]?.options?.preserveFocus).toBe(true)
   })
 
   it('double-click pins the diff (pinned:true)', async () => {

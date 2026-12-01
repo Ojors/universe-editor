@@ -35,12 +35,15 @@ interface FakeSourceControl {
 const extensionApiMock = vi.hoisted(() => {
   const sourceControls: FakeSourceControl[] = []
   const showWarningMessage = vi.fn()
+  const executeCommand = vi.fn(async () => {})
   return {
     sourceControls,
     showWarningMessage,
+    executeCommand,
     reset() {
       sourceControls.length = 0
       showWarningMessage.mockReset()
+      executeCommand.mockReset()
     },
   }
 })
@@ -52,6 +55,9 @@ vi.mock('@universe-editor/extension-api', () => ({
       public readonly base: string,
       public readonly pattern: string,
     ) {}
+  },
+  commands: {
+    executeCommand: extensionApiMock.executeCommand,
   },
   scm: {
     createSourceControl: vi.fn(() => {
@@ -737,6 +743,87 @@ describe('Repository.discardPaths', () => {
     try {
       await repo.discardPaths([])
       await expect(readFile(tracked, 'utf8')).resolves.toBe('dirty\n')
+    } finally {
+      repo.dispose()
+    }
+  })
+})
+
+describe('Repository.openChange', () => {
+  async function initRepo(): Promise<{ root: string; repo: Repository }> {
+    const root = mkTempDir('ue-git-open-')
+    tmpRoots.push(root)
+    await git(['init'], root)
+    return { root, repo: new Repository(root) }
+  }
+
+  it('opens the source file for an untracked file instead of a blank-left diff', async () => {
+    const { root, repo } = await initRepo()
+    try {
+      const file = join(root, 'new.ts')
+      await writeFile(file, 'export {}\n')
+
+      await repo.openChange(file)
+
+      expect(extensionApiMock.executeCommand).toHaveBeenCalledWith('_workbench.openFile', file, {
+        pinned: false,
+        preserveFocus: false,
+        viaResolver: true,
+      })
+    } finally {
+      repo.dispose()
+    }
+  })
+
+  it('keeps the diff for a tracked file with a HEAD revision', async () => {
+    const { root, repo } = await initRepo()
+    try {
+      await commitFile(root, 'v1\n', 'base')
+      const file = join(root, 'file.txt')
+      await writeFile(file, 'v2\n')
+
+      await repo.openChange(file)
+
+      expect(extensionApiMock.executeCommand).toHaveBeenCalledWith(
+        '_workbench.openDiff',
+        expect.objectContaining({ original: 'v1\n', modified: 'v2\n' }),
+      )
+    } finally {
+      repo.dispose()
+    }
+  })
+
+  it('keeps the diff for a file deleted from the working tree', async () => {
+    const { root, repo } = await initRepo()
+    try {
+      await commitFile(root, 'v1\n', 'base')
+      const file = join(root, 'file.txt')
+      await rm(file)
+
+      await repo.openChange(file)
+
+      expect(extensionApiMock.executeCommand).toHaveBeenCalledWith(
+        '_workbench.openDiff',
+        expect.objectContaining({ original: 'v1\n', modified: '' }),
+      )
+    } finally {
+      repo.dispose()
+    }
+  })
+
+  it('opens a new untracked spreadsheet through the resolver, not a webview diff', async () => {
+    const { root, repo } = await initRepo()
+    try {
+      const file = join(root, 'new.xlsx')
+      await writeFile(file, Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+      await repo.openChange(file)
+
+      expect(extensionApiMock.executeCommand).toHaveBeenCalledWith(
+        '_workbench.openFile',
+        file,
+        expect.objectContaining({ viaResolver: true }),
+      )
     } finally {
       repo.dispose()
     }

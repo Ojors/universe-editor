@@ -35,6 +35,7 @@ import { CustomEditorInput } from '../services/editor/CustomEditorInput.js'
 import { WebviewPanelInput } from '../services/editor/WebviewPanelInput.js'
 import { WebviewDiffInput } from '../services/editor/WebviewDiffInput.js'
 import { SchemaViewerInput } from '../services/editor/SchemaViewerInput.js'
+import { TextSnapshotInput } from '../services/editor/TextSnapshotInput.js'
 import { StartupPerformanceInput } from '../services/editor/StartupPerformanceInput.js'
 import { InteractionPerformanceInput } from '../services/editor/InteractionPerformanceInput.js'
 import { ProcessExplorerInput } from '../services/editor/ProcessExplorerInput.js'
@@ -164,6 +165,14 @@ export class BuiltInEditorProvidersContribution
     this._register(
       registerEditorWithComponent(
         { typeId: SchemaViewerInput.TYPE_ID, componentKey: 'file' },
+        FileEditor,
+      ),
+    )
+    // Transient read-only text snapshot — history/Swarm contents that have no
+    // working-tree file. No deserialize: a restored window drops the tab.
+    this._register(
+      registerEditorWithComponent(
+        { typeId: TextSnapshotInput.TYPE_ID, componentKey: 'file' },
         FileEditor,
       ),
     )

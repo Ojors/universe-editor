@@ -158,4 +158,78 @@ describe('openSwarmFileDiff', () => {
     expect(deps.onError).toHaveBeenCalledWith('p4 print failed')
     expect(openEditor).not.toHaveBeenCalled()
   })
+
+  it('opens an added text file as a one-pane snapshot without fetching the left side', async () => {
+    const addedFile: SwarmReviewFileDto = {
+      status: 'A',
+      path: 'src/editor/new.ts',
+      depotFile: '//depot/branch_x/src/editor/new.ts',
+      baseRevision: null,
+      localPath: null,
+    }
+    const { executeCommand, openEditor, createInstance, deps } = createDeps([], {
+      content: 'export const n = 1\n',
+    })
+
+    await openSwarmFileDiff({ ...REQUEST, file: addedFile }, deps)
+
+    const calls = executeCommand.mock.calls as unknown as Array<[string, unknown]>
+    expect(calls.map((c) => c[0])).toEqual([
+      'perforce.swarm.getFileContent',
+      '_workbench.openTextSnapshot',
+    ])
+    expect(calls[0]?.[1]).toEqual({
+      depotFile: addedFile.depotFile,
+      revision: '@=2999',
+      immutable: true,
+    })
+    expect(calls[1]?.[1]).toMatchObject({
+      content: 'export const n = 1\n',
+      fileName: addedFile.path,
+      pinned: true,
+      preserveFocus: false,
+    })
+    expect(createInstance).not.toHaveBeenCalled()
+    expect(openEditor).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a failed fetch for an added file instead of opening an empty snapshot', async () => {
+    const addedFile: SwarmReviewFileDto = {
+      status: 'A',
+      path: 'src/editor/new.ts',
+      depotFile: '//depot/branch_x/src/editor/new.ts',
+      baseRevision: null,
+      localPath: null,
+    }
+    const { deps } = createDeps([], { content: '', error: 'p4 print failed' })
+
+    await openSwarmFileDiff({ ...REQUEST, file: addedFile }, deps)
+
+    expect(deps.onError).toHaveBeenCalledWith('p4 print failed')
+  })
+
+  it('keeps an added spreadsheet on the webview-diff route', async () => {
+    const addedSheet: SwarmReviewFileDto = {
+      status: 'A',
+      path: 'src/editor/new.xlsx',
+      depotFile: '//depot/branch_x/src/editor/new.xlsx',
+      baseRevision: null,
+      localPath: null,
+    }
+    const { executeCommand, deps } = createDeps()
+
+    await openSwarmFileDiff({ ...REQUEST, file: addedSheet }, deps)
+
+    const calls = executeCommand.mock.calls as unknown as Array<[string, unknown]>
+    // Added: no left side, so only the right bytes are probed.
+    expect(calls.map((c) => c[0])).toEqual([
+      'perforce.swarm.getFileContentBytes',
+      '_workbench.openWebviewDiff',
+    ])
+    expect(calls[0]?.[1]).toEqual({
+      depotFile: addedSheet.depotFile,
+      revision: '@=2999',
+      immutable: true,
+    })
+  })
 })

@@ -193,7 +193,8 @@ function formatEditorResourceForHover(input: EditorInput): string | undefined {
   if (
     resource.scheme === 'universe' ||
     resource.scheme === 'release-notes' ||
-    resource.scheme === 'startup-performance'
+    resource.scheme === 'startup-performance' ||
+    resource.scheme === 'text-snapshot'
   ) {
     return undefined
   }
@@ -364,8 +365,9 @@ const EditorTab = memo(function EditorTab({
 
   const resource = input.resource
   const iconId = input.getIconId?.()
+  const iconResource = input.getFileIconResource?.() ?? resource
   const showsFileIcon =
-    !iconId && resource && (isFileSystemUri(resource) || resource.scheme === 'untitled')
+    !iconId && iconResource && (isFileSystemUri(iconResource) || iconResource.scheme === 'untitled')
   const languageId =
     'language' in input && typeof input.language === 'string' ? input.language : undefined
 
@@ -496,9 +498,9 @@ const EditorTab = memo(function EditorTab({
             )
           })()
         : showsFileIcon &&
-          resource && (
+          iconResource && (
             <FileIcon
-              resource={resource}
+              resource={iconResource}
               isDirectory={false}
               languageId={languageId}
               className={styles['tabIcon']}

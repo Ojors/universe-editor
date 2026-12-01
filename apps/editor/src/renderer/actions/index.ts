@@ -9,6 +9,7 @@ import {
   GoToPreviousDifferenceAction,
   OpenDiffAction,
   OpenDiffSourceFileAction,
+  OpenTextSnapshotAction,
   OpenWebviewDiffAction,
 } from './diffActions.js'
 import { FocusCommitChangesAction, ShowCommitChangesAction } from './commitChangesActions.js'
@@ -876,6 +877,7 @@ registerAction2(ShowJsonSchemaAction)
 
 // Diff (internal, invoked by the extension host)
 registerAction2(OpenDiffAction)
+registerAction2(OpenTextSnapshotAction)
 registerAction2(OpenWebviewDiffAction)
 registerAction2(ShowCommitChangesAction)
 registerAction2(FocusCommitChangesAction)

@@ -234,30 +234,62 @@ export function createGitTimelineCommands(
 
       // A missing blob on either side (e.g. the entry that added the file has
       // no previous version) falls back to empty and renders as added/deleted
-      // rather than failing.
+      // rather than failing. Track existence separately from emptiness: an
+      // empty blob is a real left side, a failed `git show` is not.
+      let previousExists = false
       let original = ''
       if (previousHash) {
         const res = await gitExec(['show', `${previousHash}:${rel}`], repo.root, log)
-        if (res.exitCode === 0) original = res.stdout
+        previousExists = res.exitCode === 0
+        if (previousExists) original = res.stdout
       }
+      let currentExists = false
       let modified = ''
       if (currentHash === '') {
         try {
           modified = await readFile(uri, 'utf8')
+          currentExists = true
         } catch {
           modified = ''
         }
       } else {
         const res = await gitExec(['show', `${currentHash}:${rel}`], repo.root, log)
-        if (res.exitCode === 0) modified = res.stdout
+        currentExists = res.exitCode === 0
+        if (currentExists) modified = res.stdout
       }
 
       const fileUrl = pathToFileURL(uri).href
+      const title =
+        currentHash === ''
+          ? `${basename(uri)} (Working Tree)`
+          : `${basename(uri)} (${currentHash.slice(0, 7)})`
+      // First version of the file: no previous side to diff against. Show the
+      // commit's blob alone instead of a blank-left diff.
+      if (currentHash !== '' && currentExists && !previousExists) {
+        await commands.executeCommand('_workbench.openTextSnapshot', {
+          title,
+          content: modified,
+          fileName: rel,
+          key: `git-timeline:${currentHash}:${rel}`,
+          pinned: false,
+          preserveFocus: false,
+          ...(openTarget ? { openTarget } : {}),
+        })
+        return
+      }
+      // Working-tree entry with no HEAD (unborn branch): open the real file.
+      if (currentHash === '' && currentExists && !previousExists) {
+        await commands.executeCommand('_workbench.openFile', uri, {
+          pinned: false,
+          preserveFocus: false,
+          viaResolver: true,
+          ...(openTarget ? { openTarget } : {}),
+        })
+        return
+      }
+
       await commands.executeCommand('_workbench.openDiff', {
-        title:
-          currentHash === ''
-            ? `${basename(uri)} (Working Tree)`
-            : `${basename(uri)} (${currentHash.slice(0, 7)})`,
+        title,
         originalUri: fileUrl,
         original,
         modified,

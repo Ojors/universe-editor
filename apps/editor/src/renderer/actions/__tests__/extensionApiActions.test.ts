@@ -9,6 +9,7 @@ import {
   GroupDirection,
   IContextKeyService,
   IEditorGroupsService,
+  IEditorResolverService,
   IHostService,
   ILifecycleService,
   IUriIdentityService,
@@ -267,6 +268,33 @@ describe('extensionApiActions', () => {
     expect(locked.editors).toHaveLength(0)
     expect(unlocked.editors.map((editor) => editor.resource?.path)).toEqual([file])
     expect(groups.openTargetGroup).toBe(unlocked)
+  })
+
+  it('resolves the input through IEditorResolverService when viaResolver is set', async () => {
+    disposables.push(registerAction2(OpenFileAction))
+
+    const workspace = new WorkspaceStub()
+    workspace.current = { folder: URI.file('/home/u/repo'), name: 'repo' }
+    const { groups, openEditor } = makeGroups()
+    const input = { id: 'custom:image:/home/u/repo/src/a.png' }
+    const createEditorInput = vi.fn(() => input as never)
+    const services = new ServiceCollection()
+    services.set(IWorkspaceService, workspace)
+    services.set(IEditorGroupsService, groups)
+    services.set(IEditorResolverService, { createEditorInput } as never)
+
+    const file = '/home/u/repo/src/a.png'
+    await commandService(services).executeCommand(OpenFileAction.ID, file, {
+      viaResolver: true,
+      pinned: false,
+      preserveFocus: true,
+    })
+
+    expect(createEditorInput).toHaveBeenCalledOnce()
+    expect(openEditor).toHaveBeenCalledWith(
+      input,
+      expect.objectContaining({ pinned: false, preserveFocus: true }),
+    )
   })
 
   it('opens a file at position with the workspace remote authority', async () => {

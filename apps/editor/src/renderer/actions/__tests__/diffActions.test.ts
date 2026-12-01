@@ -18,13 +18,20 @@ import {
   type IWorkspace,
   type IWorkspaceService as IWorkspaceServiceType,
 } from '@universe-editor/platform'
-import { OpenDiffAction, OpenWebviewDiffAction, type OpenDiffPayload } from '../diffActions.js'
+import {
+  OpenDiffAction,
+  OpenTextSnapshotAction,
+  OpenWebviewDiffAction,
+  type OpenDiffPayload,
+  type OpenTextSnapshotPayload,
+} from '../diffActions.js'
 import { GoToNextDifferenceAction, OpenDiffSourceFileAction } from '../diffActions.js'
 import { GoToPreviousDifferenceAction } from '../diffActions.js'
 import { EditorGroupsService } from '../../services/editor/EditorGroupsService.js'
 import { DiffEditorInput } from '../../services/editor/DiffEditorInput.js'
 import { DiffEditorRegistry } from '../../services/editor/DiffEditorRegistry.js'
 import { FileEditorInput } from '../../services/editor/FileEditorInput.js'
+import { TextSnapshotInput } from '../../services/editor/TextSnapshotInput.js'
 import { WebviewDiffInput } from '../../services/editor/WebviewDiffInput.js'
 import { IWindowFocusService } from '../../services/windows/windowFocusService.js'
 import { FakeWindowFocusService } from '../../services/windows/testing/fakeWindowFocusService.js'
@@ -580,5 +587,116 @@ describe('diff title actions follow the { groupId } of a non-active group', () =
         },
       ],
     })
+  })
+})
+
+describe('OpenTextSnapshotAction', () => {
+  const disposables: Array<{ dispose(): void }> = []
+
+  function snapshotPayload(overrides?: Partial<OpenTextSnapshotPayload>): OpenTextSnapshotPayload {
+    return {
+      title: 'a.ts (abc1234)',
+      content: 'export const a = 1\n',
+      fileName: 'src/a.ts',
+      key: 'git-graph:root:abc1234:src/a.ts',
+      ...overrides,
+    }
+  }
+
+  function runOpenSnapshot(inst: InstantiationService, p: OpenTextSnapshotPayload): void {
+    const cmd = CommandsRegistry.getCommand(OpenTextSnapshotAction.ID)!
+    inst.invokeFunction((accessor) => cmd.handler(accessor, p))
+  }
+
+  beforeEach(() => {
+    disposables.push(registerAction2(OpenTextSnapshotAction))
+  })
+
+  afterEach(() => {
+    while (disposables.length > 0) disposables.pop()?.dispose()
+  })
+
+  it('opens a read-only snapshot into the active group', () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+
+    runOpenSnapshot(inst, snapshotPayload())
+
+    const input = groups.activeGroup.editors[0]
+    expect(input).toBeInstanceOf(TextSnapshotInput)
+    expect(input?.id).toBe('textSnapshot:git-graph:root:abc1234:src/a.ts')
+    expect((input as TextSnapshotInput).isReadonly).toBe(true)
+  })
+
+  it('reuses the same tab for the same key and refreshes its content', async () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+
+    runOpenSnapshot(inst, snapshotPayload())
+    runOpenSnapshot(inst, snapshotPayload({ content: 'export const a = 2\n' }))
+
+    expect(groups.activeGroup.editors).toHaveLength(1)
+    expect(await (groups.activeGroup.editors[0] as TextSnapshotInput).resolve()).toBe(
+      'export const a = 2\n',
+    )
+  })
+
+  it('keeps different versions of the same file as separate tabs', () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+
+    // Pinned: two previews would share the preview slot and replace each other.
+    runOpenSnapshot(inst, snapshotPayload({ pinned: true }))
+    runOpenSnapshot(
+      inst,
+      snapshotPayload({ title: 'a.ts (def5678)', key: 'other-key', pinned: true }),
+    )
+
+    expect(groups.activeGroup.editors).toHaveLength(2)
+  })
+
+  it('routes to an unlocked group when the active group is locked', () => {
+    const groups = new EditorGroupsService()
+    const locked = groups.activeGroup
+    const unlocked = groups.addGroup(locked, GroupDirection.Right)
+    groups.activateGroup(locked)
+    locked.lock(true)
+
+    const inst = buildServices(groups)
+    runOpenSnapshot(inst, snapshotPayload())
+
+    expect(locked.editors).toHaveLength(0)
+    expect(unlocked.editors).toHaveLength(1)
+  })
+
+  it('opens to the side without replacing the active tab', () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+
+    runOpenSnapshot(inst, snapshotPayload({ openTarget: 'side' }))
+
+    expect(groups.count).toBe(2)
+  })
+
+  it('falls back to the default open when the new-window open fails', async () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+    inst.aux.fail = true
+
+    runOpenSnapshot(inst, snapshotPayload({ openTarget: 'newWindow' }))
+
+    await vi.waitFor(() => {
+      expect(groups.activeGroup.editors[0]).toBeInstanceOf(TextSnapshotInput)
+    })
+  })
+
+  it('does not focus the group for a preserveFocus preview', () => {
+    const groups = new EditorGroupsService()
+    const inst = buildServices(groups)
+    inst.focus.focusedGroups.length = 0
+
+    runOpenSnapshot(inst, snapshotPayload({ preserveFocus: true, pinned: false }))
+
+    expect(inst.focus.focusedGroups).toHaveLength(0)
   })
 })

@@ -1072,22 +1072,46 @@ export class Repository {
       return
     }
     const head = await gitExec(['show', `HEAD:${rel}`], this.root, this._log)
-    const original = head.exitCode === 0 ? head.stdout : '' // new file → no HEAD revision
-    let modified = ''
+    let modified: string | undefined
     try {
       modified = await readFile(absPath, 'utf8')
     } catch {
-      modified = '' // deleted in the working tree
+      modified = undefined // deleted in the working tree
     }
+    // No HEAD revision and the file is on disk: a new/untracked file. There is no
+    // left side to diff, so open the source file instead of a blank-left diff.
+    if (head.exitCode !== 0 && modified !== undefined) {
+      await this._openSourceFile(absPath, pinned, preserveFocus, openTarget, groupId)
+      return
+    }
+    const original = head.exitCode === 0 ? head.stdout : ''
     await commands.executeCommand('_workbench.openDiff', {
       title: `${basename(absPath)} (Working Tree)`,
       originalUri: pathToFileURL(absPath).href,
       original,
-      modified,
+      modified: modified ?? '',
       pinned,
       preserveFocus,
       openableUri: pathToFileURL(absPath).href,
       liveModified: true,
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...(openTarget ? { openTarget } : {}),
+    })
+  }
+
+  /** Open the real working-tree file (new/untracked changes have no diff side). */
+  private async _openSourceFile(
+    absPath: string,
+    pinned: boolean,
+    preserveFocus: boolean,
+    openTarget?: 'side' | 'newWindow',
+    groupId?: number,
+  ): Promise<void> {
+    await commands.executeCommand('_workbench.openFile', absPath, {
+      pinned,
+      preserveFocus,
+      // Route images/spreadsheets through the editor resolver, not FileEditor.
+      viaResolver: true,
       ...(groupId !== undefined ? { groupId } : {}),
       ...(openTarget ? { openTarget } : {}),
     })
@@ -1107,20 +1131,26 @@ export class Repository {
     groupId?: number,
   ): Promise<void> {
     const head = await gitExecBinary(['show', `HEAD:${rel}`], this.root, this._log)
-    const original = head.exitCode === 0 ? head.stdout : Buffer.alloc(0)
-    let modified: Buffer
+    let modified: Buffer | undefined
     try {
       modified = await readFile(absPath)
     } catch {
-      modified = Buffer.alloc(0) // deleted in the working tree
+      modified = undefined // deleted in the working tree
     }
+    // New/untracked workbook: no HEAD side to compare. Open the file itself
+    // (the resolver routes it to the Excel custom editor).
+    if (head.exitCode !== 0 && modified !== undefined) {
+      await this._openSourceFile(absPath, pinned, preserveFocus, openTarget, groupId)
+      return
+    }
+    const original = head.exitCode === 0 ? head.stdout : Buffer.alloc(0)
     await commands.executeCommand('_workbench.openWebviewDiff', {
       viewType: 'universe.excel',
       title: `${basename(absPath)} (Working Tree)`,
       leftUri: pathToFileURL(absPath).href,
       rightUri: pathToFileURL(absPath).href,
       leftBase64: original.toString('base64'),
-      rightBase64: modified.toString('base64'),
+      rightBase64: (modified ?? Buffer.alloc(0)).toString('base64'),
       pinned,
       preserveFocus,
       ...(groupId !== undefined ? { groupId } : {}),

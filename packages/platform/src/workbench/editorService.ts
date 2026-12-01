@@ -131,6 +131,13 @@ export abstract class EditorInput extends Disposable implements IEditorInput {
   getIconId?(): string | undefined
 
   /**
+   * Optional resource used for the tab's file icon when {@link resource} is a
+   * virtual identity (e.g. a read-only snapshot whose real path lives elsewhere).
+   * Only consulted for the fallback file icon; `getIconId` still wins.
+   */
+  getFileIconResource?(): URI | undefined
+
+  /**
    * Absorb newer state from a freshly-constructed input for the same resource.
    * When `openEditor` is called with a duplicate (same `id`) of an already-open
    * input, the existing instance wins and the duplicate is discarded. Inputs
