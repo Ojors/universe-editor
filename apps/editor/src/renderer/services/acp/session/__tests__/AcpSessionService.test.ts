@@ -9389,6 +9389,12 @@ describe('AcpSessionService — automated session permissions', () => {
     { optionId: 'reject', name: 'No, keep planning', kind: 'reject_once' },
   ]
 
+  const planSkipOptions: RequestPermissionRequest['options'] = [
+    { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
+    { optionId: 'always', name: 'Always', kind: 'allow_always' },
+    { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
+  ]
+
   const services: AcpSessionService[] = []
   afterEach(() => {
     for (const service of services.splice(0)) service.dispose()
@@ -9444,12 +9450,13 @@ describe('AcpSessionService — automated session permissions', () => {
     svc: AcpSessionService,
     decidePermission: AcpAutomationProfile['decidePermission'] = () => undefined,
     agentId = 'claude-code',
+    planPolicy: AcpAutomationProfile['planPolicy'] = 'skip',
   ): Promise<IAcpSession> {
     const session = await svc.createSession(agentId, {
       automationProfile: {
         origin: { ...ORIGIN, runDir: RUN_DIR },
         suppressCompletionNotify: true,
-        planPolicy: 'manual',
+        planPolicy,
         decidePermission,
       },
     })
@@ -9511,12 +9518,38 @@ describe('AcpSessionService — automated session permissions', () => {
     expect(h.permission.persisted).toEqual([])
   })
 
-  it('still shows the card for a Claude plan session under planPermissionPolicy=skip', async () => {
+  it('auto-selects allow-once for a Claude plan automation session', async () => {
     const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
-    h.config.update(PLAN_PERMISSION_POLICY_KEY, 'skip', ConfigurationTarget.User)
+    // The personal policy must not matter for automated runs.
+    h.config.update(PLAN_PERMISSION_POLICY_KEY, 'manual', ConfigurationTarget.User)
     const session = await connectAutomated(h.svc)
 
-    await expectCard(
+    await expect(
+      h.svc.onRequestPermission(permissionRequest(session, 'execute', [], planSkipOptions)),
+    ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+    expect(session.pendingPermission.get()).toBeUndefined()
+    expect(h.permission.persisted).toEqual([])
+  })
+
+  it.each(['execute', 'fetch', 'other'] as const)(
+    'auto-selects allow-once for a %s request during Claude planning',
+    async (kind) => {
+      const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+      const session = await connectAutomated(h.svc)
+
+      await expect(
+        h.svc.onRequestPermission(permissionRequest(session, kind, [], planSkipOptions)),
+      ).resolves.toEqual({ outcome: { outcome: 'selected', optionId: 'allow-once' } })
+      expect(session.pendingPermission.get()).toBeUndefined()
+      expect(h.permission.persisted).toEqual([])
+    },
+  )
+
+  it('falls back to the card when planning offers no exact allow-once option', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc)
+
+    const pending = await expectCard(
       h.svc,
       session,
       permissionRequest(
@@ -9524,12 +9557,60 @@ describe('AcpSessionService — automated session permissions', () => {
         'execute',
         [],
         [
-          { optionId: 'allow-once', name: 'Yes', kind: 'allow_once' },
-          { optionId: 'reject', name: 'No', kind: 'reject_once' },
+          { optionId: 'always', name: 'Always', kind: 'allow_always' },
+          { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+          { optionId: 'deny', name: 'Deny', kind: 'reject_once' },
         ],
       ),
     )
+    expect(pending.options.map((option) => option.optionId)).toEqual(['once', 'deny'])
     expect(h.permission.persisted).toEqual([])
+  })
+
+  it('keeps the card for a non-plan automation session even with allow-once', async () => {
+    const h = makeHarness()
+    const session = await connectAutomated(h.svc)
+
+    await expectCard(h.svc, session, permissionRequest(session, 'execute', [], planSkipOptions))
+  })
+
+  it('keeps the card for a codex plan automation session even with allow-once', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc, () => undefined, 'codex')
+
+    await expectCard(h.svc, session, permissionRequest(session, 'execute', [], planSkipOptions))
+  })
+
+  it('keeps the card when the automation profile pins manual planning', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc, () => undefined, 'claude-code', 'manual')
+
+    await expectCard(h.svc, session, permissionRequest(session, 'execute', [], planSkipOptions))
+  })
+
+  it('leaves switch_mode to the fixed bypass exit when allow-once is offered', async () => {
+    const h = makeHarness({ newSessionConfigOptions: modeConfig('plan') })
+    const session = await connectAutomated(h.svc)
+    vi.useFakeTimers()
+    try {
+      const promise = h.svc.onRequestPermission(
+        permissionRequest(
+          session,
+          'switch_mode',
+          [],
+          [{ optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' }, ...planOptions],
+        ),
+      )
+      const pending = session.pendingPermission.get()!
+      expect(pending.autoResolve?.optionId).toBe('exit-plan-bypass')
+      await vi.advanceTimersByTimeAsync(PLAN_AUTO_EXECUTE_DELAY_MS)
+      await expect(promise).resolves.toEqual({
+        outcome: { outcome: 'selected', optionId: 'exit-plan-bypass' },
+      })
+      expect(h.permission.persisted).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('arms the fixed bypass exit on a Claude plan-mode automated session', async () => {

@@ -263,8 +263,9 @@ bot clone 拉下来即有，**不需要在工作区里手工创建**。本仓库
   激活确认对话框会额外警告；任何配置改动（包括 `enabled` 与 `name`）都会让确认失效。
 - **计划完成后自动继续**：自动化 Claude plan 会话在计划审批卡上 3 秒倒计时后自动以
   `bypassPermissions` 继续，不受个人 `acp.plan.autoExecute` 影响；后续实现、`pnpm check`、gate
-  与推送无人值守。计划制定期间的普通权限请求仍按 `manual` 弹卡——bot 机器需预先允许 `tracker`
-  MCP 工具；Agent 未提供 `exit-plan-bypass` 时回人工卡，可能停在 `approvalTimeoutMin`。
+  与推送无人值守。计划制定期间的普通权限请求由自动化 profile 的 `'skip'` 策略代选一次性
+  `allow-once`（不写规则），不再需要预先允许 `tracker` MCP 或常用命令；Agent 未提供该精确选项、
+  或未提供 `exit-plan-bypass` 时回人工卡，可能停在 `approvalTimeoutMin`。
 - 未确认的触发器显示「待确认」，不会调度、不会执行 poll 取数命令，也不能「立即运行」。
 - `poll` 第一次成功取数只建基线，不会把历史需求全部跑一遍；未确认前连取数命令都不会执行。
 - `overflow` 必须用 `queue`：`drop` 丢弃的事件 key 已记入去重，该需求不会再被触发。

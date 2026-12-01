@@ -57,8 +57,9 @@ export interface AcpSessionAutomationResult {
  * Policy bundle injected by the automation module. `decidePermission` returns
  * an option id to select silently, or `undefined` to fall through to the
  * permission card. `planPolicy` pins Claude plan approvals *while planning*
- * (`manual` for unattended runs); the final plan review is a separate policy
- * owned by the ACP session service. `suppressCompletionNotify` keeps the generic
+ * (`skip`: one-shot allow-only, so an unattended run never parks a card); the
+ * final plan review is a separate policy owned by the ACP session service.
+ * `suppressCompletionNotify` keeps the generic
  * "agent finished" toast off, because the run has its own result notification.
  */
 export interface AcpAutomationProfile {
@@ -73,10 +74,10 @@ export interface AcpAutomationProfile {
 
 /**
  * Rebuilds a profile for a session resumed from history. The policy callbacks
- * cannot be serialized, so a resumed run keeps the restricted defaults (no
- * silent approvals, manual permissions while planning, completion toast
- * suppressed) and reuses only the persisted origin / prompt contract. The final
- * plan review is re-derived from the restored session's plan mode.
+ * cannot be serialized, so a resumed run keeps the restricted defaults (runDir
+ * writes lose their auto-approval, the planning policy stays `skip`, completion
+ * toast suppressed) and reuses only the persisted origin / prompt contract. The
+ * final plan review is re-derived from the restored session's plan mode.
  */
 export function createRestoredAutomationProfile(
   automation: AcpSessionAutomation,
@@ -87,7 +88,7 @@ export function createRestoredAutomationProfile(
       ? { systemPromptAppend: automation.systemPromptAppend }
       : {}),
     suppressCompletionNotify: true,
-    planPolicy: 'manual',
+    planPolicy: 'skip',
     decidePermission: () => undefined,
   }
 }

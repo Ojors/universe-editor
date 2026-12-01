@@ -2837,10 +2837,10 @@ export class AcpSessionService
     }
     if (session.internal) return this._resolveInternalPermission(params, session)
     // An automation profile overrides the user's personal auto-approval settings:
-    // its owner decides the silent approvals, plan-policy skip is bypassed,
-    // `allow_always` is neither offered nor persisted. A Claude plan automation
-    // still auto-exits to bypass on the final plan review (see
-    // _automationPlanAutoResolve); permissions asked while planning stay manual.
+    // its owner decides the silent approvals, `allow_always` is neither offered
+    // nor persisted, and the profile's plan policy (triggers pin `skip`) governs
+    // requests asked while planning. A Claude plan automation still auto-exits to
+    // bypass on the final plan review (see _automationPlanAutoResolve).
     const automation = session.automationProfile
     const claudePlan =
       automation === undefined && isClaudeAgent(session.agentId) && this._isPlanMode(session)
@@ -2851,6 +2851,32 @@ export class AcpSessionService
           kind: params.toolCall.kind ?? 'unknown',
         })
         return { outcome: { outcome: 'selected', optionId } }
+      }
+      // Planning still uses the one-shot skip path: approve exactly the agent's
+      // `allow-once` option, never a durable one. switch_mode is left to
+      // _automationPlanAutoResolve so the fixed bypass exit is not pre-empted.
+      if (
+        automation.planPolicy === 'skip' &&
+        isClaudeAgent(session.agentId) &&
+        this._isPlanMode(session) &&
+        params.toolCall.kind !== 'switch_mode'
+      ) {
+        const planOptionId = selectSkipOneShotOption(params)
+        if (planOptionId !== undefined) {
+          this._telemetry.publicLog('acp.permission_automated_plan_skip_approved', {
+            optionId: planOptionId,
+            kind: params.toolCall.kind ?? 'unknown',
+          })
+          this._logger.debug(
+            `自动化计划权限策略 skip：静默选中 ${planOptionId}（仅本次，不写规则），kind=${
+              params.toolCall.kind ?? 'unknown'
+            }`,
+          )
+          return { outcome: { outcome: 'selected', optionId: planOptionId } }
+        }
+        this._logger.warn(
+          `自动化计划权限策略 skip 回退人工卡片（未提供一次性允许选项）：options=${this._optionSummary(params)}`,
+        )
       }
     } else if (claudePlan) {
       // Claude 的计划会话由三档权限策略（agentSettings.claude.planPermissionPolicy）
@@ -3136,10 +3162,10 @@ export class AcpSessionService
    * the CLI.
    */
   private _planPolicy(sessionId: string): PlanPermissionPolicy {
-    // An automation profile owns plan permissions *while planning*; unattended
-    // runs pin `manual` regardless of the personal `planPermissionPolicy` /
-    // native-plan-auto setting. The final plan review is handled separately by
-    // _automationPlanAutoResolve.
+    // An automation profile owns plan permissions *while planning*; trigger runs
+    // pin `skip` (one-shot allow-only) regardless of the personal
+    // `planPermissionPolicy` / native-plan-auto setting. The final plan review is
+    // handled separately by _automationPlanAutoResolve.
     const automation = this._findSession(sessionId)?.automationProfile
     if (automation !== undefined) return automation.planPolicy
     const existing = this._planPolicyBySession.get(sessionId)
@@ -3160,7 +3186,9 @@ export class AcpSessionService
   /**
    * The policy a fork starts under: the live source session's own snapshot when
    * it has one (so a fork never disagrees with the session it was split from),
-   * otherwise the personal setting read now. Undefined for non-Claude agents.
+   * otherwise the personal setting read now. An automation source's policy is
+   * never inherited — its unattended approvals must not widen a user-driven
+   * fork. Undefined for non-Claude agents.
    */
   private _forkPlanPolicy(
     sourceAgentSessionId: string,
@@ -3168,6 +3196,7 @@ export class AcpSessionService
   ): PlanPermissionPolicy | undefined {
     if (!isClaudeAgent(agentId)) return undefined
     const source = this._findSession(sourceAgentSessionId)
+    if (source?.automationProfile !== undefined) return readPlanPermissionPolicy(this._config)
     return source ? this._planPolicy(source.id) : readPlanPermissionPolicy(this._config)
   }
 

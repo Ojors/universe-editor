@@ -469,16 +469,16 @@ renderer 在发送首条消息前用 `IFileService` 写 `<runDir>/prompt.md`，�
    - 只处理 `toolCall.kind === 'edit'`（只自动放行写文件；`delete` / `move` 是破坏性操作，无论指向哪里都不自动放行）；
    - 必须带非空 `locations`、任何路径段都不是 `..`，且**全部**位于 `runDir` 下。运行目录归属按 **URI** 比较：本地 `file:` 路径按本机平台大小写规则，远程运行按 authority 还原成 `remote-ssh:` URI 后**大小写敏感**（与远端真实文件系统一致），不折叠成小写。
    - 返回 `allow_once` 的 `optionId`，否则 `undefined`。
-2. 自动化会话**不进入**个人自动批准分支（`acpPermissionHandler.tryAutoApprove` 不会被调用），也不进入 Claude 计划权限策略的 `skip` 分支。
-3. `_planPolicy(sessionId)` 对自动化会话恒返回 `'manual'`——只约束**计划制定期间**的普通权限请求。
+2. 自动化会话**不进入**个人自动批准分支（`acpPermissionHandler.tryAutoApprove` 不会被调用），也不读个人计划权限策略；计划制定期间的普通请求按 profile 的 `planPolicy` 处理——触发器固定 `'skip'`，由客户端代选 Agent 给出的**一次性** `allow-once`（不写规则；`switch_mode` 除外）。
+3. `_planPolicy(sessionId)` 对自动化会话返回 profile 的 `planPolicy`（触发器为 `'skip'`）——只约束**计划制定期间**的普通权限请求；Agent 没给出精确 `allow-once` 时 fail-closed 回人工卡。
 4. 计划审批卡：人工会话仍按 `acp.plan.autoExecute` 决定是否倒计时自动选档；自动化 Claude plan 会话走 `_automationPlanAutoResolve()`，在 `kind === 'switch_mode'` 且实际处于 plan 模式时**固定以 `bypassPermissions` 退出**（3 秒倒计时），不读个人设置。Agent 未提供 `exit-plan-bypass`（或 kind 不是允许类）时 fail-closed，回人工卡片。
 5. `allow_always` 不提供给卡片（`visibleAutomatedPermissionOptions`）、也没有 `persistAllow`，不会污染个人规则 Memory 层。因此倒计时被取消后，人工卡片上无法再手选 bypass。
 
-自动化会话的静默批准因此有两处：写 `runDir` 的一次性 `allow_once`，以及最终计划退出到 bypass；其余全部走人工卡片，等待受 `approvalTimeoutMin` 限制。
+自动化会话的静默批准因此有三处：写 `runDir` 的一次性 `allow_once`、计划制定期间代选的一次性 `allow-once`，以及最终计划退出到 bypass；其余全部走人工卡片，等待受 `approvalTimeoutMin` 限制。
 
 > 路径检查只做字面 `relativePathUnder`，不解析符号链接：若 `runDir` 内已有指向外部的链接，写它会被当成 runDir 内写入。对保守模式的自动化会话，安全性依赖「不能无审批执行命令」——创建符号链接本身要走命令审批；但 `plan` 会自动退出到 bypass，`bypassPermissions` 触发器本来就不经命令审批，这两类情况下 runDir 检查只是防误写，不是安全边界（见 §18）。
 
-> 恢复（resume）自动化会话时，`automation` 会随历史字段恢复，`automationRunDir` 不持久化，因此 runDir 自动放行失效，仅保留「个人自动批准 / 计划策略 / allow_always」这些非路径限制。
+> 恢复（resume）自动化会话时，`automation` 会随历史字段恢复，`automationRunDir` 不持久化，因此 runDir 自动放行失效；restored profile 仍固定计划策略 `'skip'`（计划阶段代选一次性 `allow-once`）并隐藏 `allow_always`，个人自动批准仍不适用。
 
 ## 10. 预算与生命周期 watcher
 
@@ -659,7 +659,7 @@ pnpm e2e:smoke
 - **已打开窗口里新建 `triggers.json` 不会自动发现**：后台没有监听工作区根目录的 watcher；发现发生在窗口打开工作区 / `openConfig` / 打开触发器管理器时。文件由 pull / 切分支带入后，打开管理器会自动重扫当前工作区（只读，不存在不创建）；也可以执行「触发器: 打开配置」或重启编辑器。**
 - **恢复自动化会话不保留 runDir 范围**：resume 后写 runDir 不再自动放行（只保留非路径限制）。
 - **runDir 自动放行不解析符号链接**：路径检查只做字面 `relativePathUnder`；若 `runDir` 内已有指向外部的符号链接，写它会被当成 runDir 内写入。保守模式下安全性依赖「创建符号链接本身要走命令审批」；`plan`（自动退出到 bypass）与 `bypassPermissions` 触发器没有这道保护，runDir 检查仅防误写。
-- **自动化 plan 固定升级到 bypass**：Claude plan 触发器在计划完成后自动以 `bypassPermissions` 继续，不受个人 `acp.plan.autoExecute` 影响；Agent 未提供 `exit-plan-bypass` 时回人工卡并受 `approvalTimeoutMin` 限制。计划制定期间的普通权限请求仍按 `manual` 弹卡（MCP / 命令工具需在 bot 机器上预先允许，否则可能卡住）。
+- **自动化 plan 固定升级到 bypass**：Claude plan 触发器在计划完成后自动以 `bypassPermissions` 继续，不受个人 `acp.plan.autoExecute` 影响；Agent 未提供 `exit-plan-bypass` 时回人工卡并受 `approvalTimeoutMin` 限制。计划制定期间的普通权限请求按 profile 的 `'skip'` 代选一次性 `allow-once`（不写规则）；Agent 未提供该精确选项时回人工卡，因此 bot 机器不再需要预先允许 MCP / 命令工具。
 - **运行目录保留 200 个**：超出按 mtime 删除，会跳过 active / queued / pending 的 runId，可能早于历史会话上限；需要长期留档请自行复制。
 - **远程工作区必须保持窗口打开且已连接**：远程调度只在该工作区窗口存在、且连接状态为 `connected` 时进行；不会后台开窗，也不会隐式建立 SSH 连接。窗口关闭或断连期间不调度：`schedule` 按 `onMissed` 视为错过、`poll` 跳过，手动运行直接报错。需要长期无人值守的场景仍应使用本地工作区。
 - **远端 poll 依赖远端 PATH**：命令在远端执行，`node` / `gh` 等工具必须装在远端并在非交互 shell 的 PATH 中——本机 PATH、本地脚本与本地 node 运行时都不会带过去。WSL / Windows 远端经 `-lc` 或 WMI 启动时的 PATH 差异见 [remote-dev.md](remote-dev.md) §4 / §5。

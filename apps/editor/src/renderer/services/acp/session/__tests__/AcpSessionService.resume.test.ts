@@ -585,6 +585,7 @@ describe('AcpSessionService — historyId routing (editor restart)', () => {
       runDir: '/userData/triggers/runs/run-1',
     })
     expect(resumed.automationRunDir).toBe('/userData/triggers/runs/run-1')
+    expect(resumed.automationProfile?.planPolicy).toBe('skip')
   })
 
   it('re-adds the static output contract to an automated session resume', async () => {

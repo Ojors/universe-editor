@@ -39,6 +39,20 @@
 Skip 不再有第二条静默短路。`AskUserQuestion` 由 fork 在 `canUseTool` 里先于权限请求拦下、走 ACP form
 elicitation（`unstable_createElicitation`），本策略碰不到它。
 
+## 自动化会话例外
+
+触发器（automation profile）的会话不读个人策略：`_planPolicy` 直接返回 profile 的 `planPolicy`，
+触发器固定 `skip`。`onRequestPermission` 在自动化分支的 `decidePermission`（runDir 内 edit）之后、
+`switch_mode` 处理之前套用同一套一次性代选，门控为
+`automation.planPolicy === 'skip' && isClaudeAgent && _isPlanMode && kind !== 'switch_mode'`：
+
+- 命中精确 `allow-once` → telemetry `acp.permission_automated_plan_skip_approved`，直接返回 selected；
+- 找不到 → warn 后回人工卡片（fail-closed）；
+- `switch_mode` 仍由 `_automationPlanAutoResolve` 固定 3 秒后选 `exit-plan-bypass`，skip 不得抢先。
+
+恢复会话的 `createRestoredAutomationProfile` 同样固定 `skip`；`_forkPlanPolicy` 对自动化源回退个人策略，
+避免无人值守的 skip 外溢到用户 fork 出的会话。
+
 ## 设置 → CLI：`settings.useAutoModeDuringPlan`
 
 - 载体是握手 `_meta.claudeCode.options`（`claudePlanAutoModeOptions`），四条路径统一：
@@ -77,7 +91,8 @@ settings.json）。settings schema `enumItemLabels` 与面板（`workbench/agent
 - **Skip 是一次明确的安全放宽**：它不再区分 kind、工具名、子 agent 归属、`clientMayAutoApproveOnce === false`、
   `matchedAskRule`、拒绝项置顶等全部「CLI 想让人回答」的信号——只要 Agent 给了 `allow-once` 就选它。
   防线只剩 CLI 自己：**CLI 不提供一次性允许选项时**（它认为不可自动化），编辑器就回人工卡片（fail-closed，
-  唯一保留的兜底）。改动 `selectSkipOneShotOption` 前先想清楚这一点。
+  唯一保留的兜底）。改动 `selectSkipOneShotOption` 前先想清楚这一点。自动化会话在计划制定期间同样适用，
+  所以 bot 机器不再逐个等命令审批；安全性依赖「Agent 必须提供一次性选项」与触发器的本机激活确认。
 - **`allow-once` 精确匹配**：按 `optionId === 'allow-once'` **且** `kind === 'allow_once'` 双条件；
   codex fork 用下划线 `allow_once`（`vendor/codex-acp/src/permissions/option-ids.ts`），不接管；
   `allow-with-updates`（`SCOPED_ALLOW_ALWAYS_OPTION_IDS`）等作用域选项自带规则，永不代选。

@@ -457,7 +457,7 @@ node .claude/skills/swarm-triage/scripts/swarm.mjs approve <reviewId> --url <swa
 | 机制 | 手动会话 | 自动化会话 |
 | --- | --- | --- |
 | 个人自动批准（`acp.permissions.autoApprove` / 按工具类型的自动放行） | 生效 | **不应用** |
-| 计划权限策略（`agentSettings.claude.planPermissionPolicy`） | 生效 | 强制 **Manual**（只约束计划制定期间） |
+| 计划权限策略（`agentSettings.claude.planPermissionPolicy`） | 生效 | 固定 **Skip**（只约束计划制定期间；只代选一次性允许、不写规则） |
 | 计划审批卡倒计时（`acp.plan.autoExecute`） | 生效 | Claude plan 会话**固定以 `bypassPermissions` 继续**，不读个人设置；3 秒倒计时可暂停/取消 |
 | 「始终允许」选项 | 提供 | **隐藏**，也不会写回你的个人规则 |
 | 写入本次运行目录（`runDir`）的文件 | 正常审批 | 满足条件时**自动允许一次** |
@@ -466,7 +466,7 @@ node .claude/skills/swarm-triage/scripts/swarm.mjs approve <reviewId> --url <swa
 
 计划审批卡对自动化 Claude plan 会话固定以 `bypassPermissions` 继续：Agent 没有提供该批准选项（例如机器禁用了 bypass）时回人工卡，不会降级到其它模式。倒计时被取消后，卡片上也不会再提供 bypass 选项（「始终允许」类选项对自动化会话隐藏）。
 
-其余权限请求照常弹出审批卡，并走现有的桌面通知 / 手机收件箱 / 推送。没人处理时，等待到 `approvalTimeoutMin` 就取消该轮，运行结果记为 `approval-timeout`。
+计划制定期间，除「写入运行目录」外的普通权限请求（读取、执行命令、MCP 工具等）由固定 **Skip** 策略代选一次性「允许」，不写规则；Agent 没有给出一次性允许选项时回审批卡。非计划阶段、以及没有一次性选项的请求仍照常弹出审批卡，并走现有的桌面通知 / 手机收件箱 / 推送。没人处理时，等待到 `approvalTimeoutMin` 就取消该轮，运行结果记为 `approval-timeout`。
 
 ### 激活确认（唯一一道本机闸门）
 

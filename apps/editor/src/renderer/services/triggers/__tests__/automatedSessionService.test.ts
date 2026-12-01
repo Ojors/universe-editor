@@ -213,7 +213,7 @@ describe('AutomatedSessionService.startAutomatedSession', () => {
             runDir: request().runDir,
           }),
           suppressCompletionNotify: true,
-          planPolicy: 'manual',
+          planPolicy: 'skip',
         }),
         additionalDirectories: [request().runDir],
         activate: false,
@@ -229,14 +229,14 @@ describe('AutomatedSessionService.startAutomatedSession', () => {
     expect(h.createSession).not.toHaveBeenCalled()
   })
 
-  it('accepts plan mode once confirmed and keeps the planning policy manual', async () => {
+  it('accepts plan mode once confirmed and keeps the planning policy skip', async () => {
     const h = makeHarness({ initialMode: 'plan' })
     await h.service.startAutomatedSession(request({ mode: 'plan', allowElevatedMode: true }))
     expect(h.createSession).toHaveBeenCalledWith(
       'claude-code',
       expect.objectContaining({
         configDesiredOverrides: { mode: 'plan' },
-        automationProfile: expect.objectContaining({ planPolicy: 'manual' }),
+        automationProfile: expect.objectContaining({ planPolicy: 'skip' }),
       }),
     )
   })

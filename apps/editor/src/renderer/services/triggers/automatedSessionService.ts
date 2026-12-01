@@ -144,7 +144,7 @@ export class AutomatedSessionService extends Disposable implements IAutomatedSes
       },
       ...(systemPromptAppend !== undefined ? { systemPromptAppend } : {}),
       suppressCompletionNotify: true,
-      planPolicy: 'manual',
+      planPolicy: 'skip',
       decidePermission: (params) =>
         decideAutomatedPermission(params, request.runDir, request.authority, this._uriIdentity),
     }
