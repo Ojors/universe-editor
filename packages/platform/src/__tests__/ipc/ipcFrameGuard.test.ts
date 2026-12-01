@@ -7,13 +7,24 @@ import {
   IPC_FRAME_MAX_BYTES,
   IPC_FRAME_TOO_LARGE_CODE,
   IPC_FRAME_WARN_BYTES,
+  IPC_INVALID_FRAME_CODE,
+  IPC_SEND_FAILED_CODE,
+  IPC_FRAME_ALLOCATION_FAILED_CODE,
+  IpcFrameAllocationError,
   IpcFrameTooLargeError,
+  IpcInvalidFrameError,
+  IpcSendError,
   assertIpcFrameWithinLimit,
+  assertJsonTextWithinFrameLimit,
   classifyIpcFrame,
+  describeFrameValue,
   formatIpcFrameAlert,
   formatIpcFrames,
   ipcFrameStats,
+  isIpcAllocationFailure,
+  reportIpcAllocationFailure,
   reportIpcFrame,
+  reportIpcSendFailure,
   resetIpcFrameDiagnosticsForTests,
   setIpcFrameDiagnostics,
   snapshotIpcFrames,
@@ -235,6 +246,128 @@ describe('frames that answer a request', () => {
     // line whose whole job is to stay greppable.
     report(2048, { type: 'response', channel: '', name: '', id: Number.NaN })
     expect(ipcFrameStats().largestLabel).toBe('out response')
+  })
+})
+
+describe('assertJsonTextWithinFrameLimit', () => {
+  it('lets a string of exactly the limit through and refuses one code unit past it', () => {
+    expect(() => assertJsonTextWithinFrameLimit(IPC_FRAME_MAX_BYTES)).not.toThrow()
+    expect(() => assertJsonTextWithinFrameLimit(IPC_FRAME_MAX_BYTES + 1)).toThrow(
+      IpcFrameTooLargeError,
+    )
+  })
+})
+
+describe('IpcFrameAllocationError', () => {
+  it('is a frame-too-large error so every existing degradation path catches it', () => {
+    const err = new IpcFrameAllocationError('parse', 4096)
+    expect(err).toBeInstanceOf(IpcFrameTooLargeError)
+    expect(err.code).toBe(IPC_FRAME_ALLOCATION_FAILED_CODE)
+    expect(err.reason).toBe('allocation')
+    expect(err.stage).toBe('parse')
+    expect(err.bytes).toBe(4096)
+    expect(err.name).toBe('IpcFrameAllocationError')
+    expect(err.message).toContain('could not be allocated during parse')
+  })
+
+  it('leaves the oversize error on its own reason and code', () => {
+    const err = new IpcFrameTooLargeError(IPC_FRAME_MAX_BYTES + 1)
+    expect(err.reason).toBe('oversize')
+    expect(err.code).toBe(IPC_FRAME_TOO_LARGE_CODE)
+  })
+})
+
+describe('isIpcAllocationFailure', () => {
+  it('recognises the allocation errors the runtime actually raises', () => {
+    expect(isIpcAllocationFailure(new IpcFrameAllocationError('stringify', 0))).toBe(true)
+    expect(isIpcAllocationFailure(new RangeError('Invalid string length'))).toBe(true)
+    expect(isIpcAllocationFailure(new RangeError('Array buffer allocation failed'))).toBe(true)
+    expect(
+      isIpcAllocationFailure(
+        new TypeError("Failed to execute 'encode' on 'TextEncoder': Failed to allocate buffer."),
+      ),
+    ).toBe(true)
+  })
+
+  it('keeps malformed input loud', () => {
+    // `JSON.parse` embeds the payload in the SyntaxError message; folding that into the
+    // allocation tier would silently drop every corrupt frame.
+    expect(isIpcAllocationFailure(new SyntaxError('Unexpected token < in JSON'))).toBe(false)
+    expect(
+      isIpcAllocationFailure(
+        new DOMException('The string is not correctly encoded', 'InvalidCharacterError'),
+      ),
+    ).toBe(false)
+    expect(isIpcAllocationFailure(new Error('Converting circular structure to JSON'))).toBe(false)
+    expect(isIpcAllocationFailure(undefined)).toBe(false)
+    expect(isIpcAllocationFailure('Array buffer allocation failed')).toBe(false)
+  })
+})
+
+describe('describeFrameValue', () => {
+  it('names the shape without touching the payload', () => {
+    expect(describeFrameValue(null)).toBe('null')
+    expect(describeFrameValue(undefined)).toBe('undefined')
+    expect(describeFrameValue('payload')).toBe('string')
+    expect(describeFrameValue(new Uint8Array(8))).toMatch(/Uint8Array.*byteLength=8/)
+    expect(describeFrameValue({ length: 3 })).toMatch(/Object.*length=3/)
+  })
+})
+
+describe('failure error classes', () => {
+  it('carry the codes the renderer classifies as benign', () => {
+    expect(new IpcInvalidFrameError('null').code).toBe(IPC_INVALID_FRAME_CODE)
+    expect(new IpcSendError('gone').code).toBe(IPC_SEND_FAILED_CODE)
+    expect(new IpcInvalidFrameError('null').name).toBe('IpcInvalidFrameError')
+    expect(new IpcSendError('gone').name).toBe('IpcSendError')
+  })
+})
+
+describe('allocation and send failure recording', () => {
+  it('counts and rings an allocation failure without touching the size tiers', () => {
+    reportIpcAllocationFailure('out', 4096, 'encode', 'extensionsWorkbench', 'getIcon', 7)
+    expect(ipcFrameStats()).toMatchObject({
+      seen: 0,
+      warned: 0,
+      oversized: 0,
+      allocationFailures: 1,
+      sendFailures: 0,
+      largestBytes: 0,
+    })
+    expect(snapshotIpcFrames().at(-1)).toMatchObject({
+      direction: 'out',
+      bytes: 4096,
+      type: 'allocation-failed:encode',
+      channel: 'extensionsWorkbench',
+      name: 'getIcon',
+      id: 7,
+    })
+  })
+
+  it('counts and rings a send failure', () => {
+    reportIpcSendFailure('out', 2048, 'request', 'fileService', 'readFile', 3)
+    expect(ipcFrameStats()).toMatchObject({ sendFailures: 1, allocationFailures: 0, seen: 0 })
+    expect(snapshotIpcFrames().at(-1)).toMatchObject({
+      type: 'send-failed:request',
+      channel: 'fileService',
+      name: 'readFile',
+      id: 3,
+    })
+  })
+
+  it('shows both counters in the crash headline', () => {
+    reportIpcAllocationFailure('in', 0, 'parse', '', '')
+    reportIpcSendFailure('out', 512, 'event', 'acpHost', 'onStdout')
+    const headline = formatIpcFrames().split('\n')[0]
+    expect(headline).toContain('allocationFailed=1')
+    expect(headline).toContain('sendFailed=1')
+  })
+
+  it('clears both counters on reset', () => {
+    reportIpcAllocationFailure('in', 0, 'parse', '', '')
+    reportIpcSendFailure('out', 512, 'event', 'a', 'b')
+    resetIpcFrameDiagnosticsForTests()
+    expect(ipcFrameStats()).toMatchObject({ allocationFailures: 0, sendFailures: 0 })
   })
 })
 

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { IOpenWindowNewAgentSession } from '@universe-editor/platform'
 import { IPC_PROTOCOL_CHANNEL } from '../shared/ipc/channelNames.js'
+import { requireFrameBytes, toFrameBytes } from '../shared/ipc/frameBytes.js'
 import { E2E_PROBE_ARGV_FLAG, E2E_PROBE_ENABLED_KEY } from '../shared/e2e/contract.js'
 import {
   EXTENSION_DEVELOPMENT_ARGV_FLAG,
@@ -79,16 +80,16 @@ ipcRenderer.on('ue:open-uri', (_event: IpcRendererEvent, target: unknown) => {
 
 const bridge = {
   send(data: Uint8Array): void {
-    ipcRenderer.send(IPC_PROTOCOL_CHANNEL, Buffer.from(data))
+    // Outbound took a different path from inbound before this guard existed: inbound
+    // tolerated the structured-clone shape, outbound handed whatever arrived straight to
+    // `Buffer.from`, which throws a `TypeError` naming none of our types. Both directions
+    // now agree on what a frame is.
+    ipcRenderer.send(IPC_PROTOCOL_CHANNEL, Buffer.from(requireFrameBytes(data)))
   },
   onMessage(cb: (data: Uint8Array) => void): () => void {
     const listener = (_event: IpcRendererEvent, payload: unknown): void => {
-      if (payload instanceof Uint8Array) {
-        cb(payload)
-      } else if (payload && typeof payload === 'object' && 'buffer' in (payload as object)) {
-        const buf = payload as Buffer
-        cb(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength))
-      }
+      const bytes = toFrameBytes(payload)
+      if (bytes) cb(bytes)
     }
     ipcRenderer.on(IPC_PROTOCOL_CHANNEL, listener)
     return () => ipcRenderer.removeListener(IPC_PROTOCOL_CHANNEL, listener)

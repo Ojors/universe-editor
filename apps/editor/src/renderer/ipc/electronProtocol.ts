@@ -4,7 +4,13 @@
  *  Wraps the thin `window.ipc` bridge exposed by the preload script.
  *--------------------------------------------------------------------------------------------*/
 
-import { Emitter, type Event, type IMessagePassingProtocol } from '@universe-editor/platform'
+import {
+  Emitter,
+  IpcInvalidFrameError,
+  type Event,
+  type IMessagePassingProtocol,
+} from '@universe-editor/platform'
+import { describeFrameValue, toFrameBytes } from '../../shared/ipc/frameBytes.js'
 import type { IpcBridge } from '../../preload/index.js'
 
 export class RendererElectronProtocol implements IMessagePassingProtocol {
@@ -17,7 +23,12 @@ export class RendererElectronProtocol implements IMessagePassingProtocol {
   }
 
   send(data: Uint8Array): void {
-    this._bridge.send(data)
+    // Normalise on the renderer side too: `ChannelClient._send` can degrade a throw from
+    // here into a rejected request plus a recorded frame, whereas a `TypeError` raised
+    // inside the preload would reach the global error handler with none of that context.
+    const bytes = toFrameBytes(data)
+    if (!bytes) throw new IpcInvalidFrameError(describeFrameValue(data))
+    this._bridge.send(bytes)
   }
 
   disconnect(): void {

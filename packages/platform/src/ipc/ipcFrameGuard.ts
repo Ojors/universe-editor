@@ -36,6 +36,22 @@ export const IPC_FRAME_WARN_BYTES = 32 * MIB
 export const IPC_FRAME_MAX_BYTES = 128 * MIB
 
 export const IPC_FRAME_TOO_LARGE_CODE = 'IPC_FRAME_TOO_LARGE'
+/** The frame never got built: the runtime ran out of memory mid-encode/decode. */
+export const IPC_FRAME_ALLOCATION_FAILED_CODE = 'IPC_FRAME_ALLOCATION_FAILED'
+/** The peer handed us something that is not a byte array at all. */
+export const IPC_INVALID_FRAME_CODE = 'IPC_INVALID_FRAME'
+/** The transport itself refused to take a well-formed frame. */
+export const IPC_SEND_FAILED_CODE = 'IPC_SEND_FAILED'
+
+/**
+ * Every code the IPC layer degrades on rather than throwing at the caller. The renderer's
+ * `isBenignError` branches on this set, so a new code has to be added here to be swallowed.
+ */
+export type IpcFrameErrorCode =
+  | typeof IPC_FRAME_TOO_LARGE_CODE
+  | typeof IPC_FRAME_ALLOCATION_FAILED_CODE
+  | typeof IPC_INVALID_FRAME_CODE
+  | typeof IPC_SEND_FAILED_CODE
 
 export type IpcFrameVerdict = 'ok' | 'warn' | 'oversized'
 
@@ -59,11 +75,25 @@ export function assertIpcFrameWithinLimit(bytes: number): void {
 }
 
 /**
+ * Fast pre-check on the JSON text before it is handed to `TextEncoder`. UTF-8 never
+ * encodes a UTF-16 code unit into fewer than one byte, so a string longer than the byte
+ * limit cannot possibly fit — refusing here saves allocating the oversized buffer only to
+ * throw it away. Deliberately not `length * 3`: that would refuse the large ASCII/base64
+ * frames the encoder handles just fine.
+ */
+export function assertJsonTextWithinFrameLimit(codeUnits: number): void {
+  if (codeUnits > IPC_FRAME_MAX_BYTES) throw new IpcFrameTooLargeError(codeUnits)
+}
+
+export type IpcFrameErrorReason = 'oversize' | 'allocation'
+
+/**
  * Carries `code` so it survives the wire as a structured `WireError`: the receiving
  * side branches on identity rather than the human message.
  */
 export class IpcFrameTooLargeError extends Error {
-  readonly code = IPC_FRAME_TOO_LARGE_CODE
+  readonly code: IpcFrameErrorCode = IPC_FRAME_TOO_LARGE_CODE
+  readonly reason: IpcFrameErrorReason = 'oversize'
   constructor(
     readonly bytes: number,
     readonly limit: number = IPC_FRAME_MAX_BYTES,
@@ -73,11 +103,102 @@ export class IpcFrameTooLargeError extends Error {
   }
 }
 
+/** Where in the codec the process ran out of memory. */
+export type IpcAllocationStage = 'stringify' | 'encode' | 'decode' | 'parse'
+
+/**
+ * A frame that was legal by design but could not be materialised because the process is
+ * out of memory. Extending {@link IpcFrameTooLargeError} is deliberate: every existing
+ * degradation path already treats "this frame cannot be delivered" the same way, and a
+ * second `instanceof` branch at each of them would be a chance to miss one.
+ */
+export class IpcFrameAllocationError extends IpcFrameTooLargeError {
+  override readonly code: IpcFrameErrorCode = IPC_FRAME_ALLOCATION_FAILED_CODE
+  override readonly reason: IpcFrameErrorReason = 'allocation'
+  constructor(
+    readonly stage: IpcAllocationStage,
+    bytes: number,
+  ) {
+    super(bytes)
+    this.name = 'IpcFrameAllocationError'
+    this.message = `IPC frame of ${bytes} bytes could not be allocated during ${stage}`
+  }
+}
+
+/** Something that is not a byte array reached the codec. Carries a shape, never the payload. */
+export class IpcInvalidFrameError extends Error {
+  readonly code = IPC_INVALID_FRAME_CODE
+  constructor(readonly detail: string) {
+    super(`IPC frame is not a byte array: ${detail}`)
+    this.name = 'IpcInvalidFrameError'
+  }
+}
+
+/** The transport threw while accepting an already-encoded frame. */
+export class IpcSendError extends Error {
+  readonly code = IPC_SEND_FAILED_CODE
+  constructor(readonly detail: string) {
+    super(`IPC transport refused to send a frame: ${detail}`)
+    this.name = 'IpcSendError'
+  }
+}
+
+// Matches the allocation failures V8 / Blink surface as ordinary `TypeError`s:
+// `TextEncoder.encode` → "Failed to execute 'encode' on 'TextEncoder': Failed to allocate
+// buffer.", `new Uint8Array` → "Invalid array length", V8 → "out of memory".
+const ALLOCATION_MESSAGE =
+  /failed to allocate buffer|allocation failed|invalid (?:array|string|typed array) length|out of memory/i
+
+/**
+ * Whether `err` means "we ran out of memory building/parsing this frame" rather than "the
+ * peer sent something wrong". `SyntaxError` is excluded on purpose: `JSON.parse` embeds
+ * the offending payload in its message, and a malformed frame is a protocol bug that must
+ * stay loud. `InvalidCharacterError` (bad base64 via `atob`) is likewise *not* an
+ * allocation failure — it is a corrupt frame.
+ */
+export function isIpcAllocationFailure(err: unknown): boolean {
+  if (err instanceof IpcFrameAllocationError) return true
+  if (err instanceof SyntaxError) return false
+  if (err instanceof RangeError) return true
+  return err instanceof Error && ALLOCATION_MESSAGE.test(err.message)
+}
+
+/**
+ * Shape-only description of a value that should have been a frame: type, constructor name
+ * and length when it has one. Never inspects the payload, so it is safe to log while the
+ * heap is under pressure.
+ */
+export function describeFrameValue(value: unknown): string {
+  if (value === null) return 'null'
+  if (value === undefined) return 'undefined'
+  const type = typeof value
+  if (type !== 'object' && type !== 'function') return type
+  const tag = Object.prototype.toString.call(value).slice(8, -1)
+  const ctor = (value as { constructor?: unknown }).constructor
+  const ctorName =
+    typeof ctor === 'function' && typeof (ctor as { name?: unknown }).name === 'string'
+      ? (ctor as { name: string }).name
+      : '?'
+  const byteLength = (value as { byteLength?: unknown }).byteLength
+  const length = (value as { length?: unknown }).length
+  const size =
+    typeof byteLength === 'number'
+      ? ` byteLength=${byteLength}`
+      : typeof length === 'number'
+        ? ` length=${length}`
+        : ''
+  return `${tag}(${ctorName})${size}`
+}
+
 export interface IpcFrameRecord {
   readonly ts: number
   readonly direction: 'in' | 'out'
   readonly bytes: number
-  /** Message kind, or `'unparsed'` when the frame was refused before decoding. */
+  /**
+   * Message kind, or `'unparsed'` / `'invalid-frame'` when the frame was refused before
+   * decoding, `'allocation-failed:<stage>'` when it could not be built, and
+   * `'send-failed:<kind>'` when the transport threw it back.
+   */
   readonly type: string
   readonly channel: string
   /** Command / event name within the channel; empty when unknown. */
@@ -196,8 +317,32 @@ for (let i = 0; i < RING_SIZE; i++) {
 let framesSeen = 0
 let warnedFrames = 0
 let oversizedFrames = 0
+let allocationFailures = 0
+let sendFailures = 0
 let largestBytes = 0
 let largestLabel = ''
+
+function recordRing(
+  direction: 'in' | 'out',
+  bytes: number,
+  type: string,
+  channel: string,
+  name: string,
+  id: number,
+): void {
+  const slot = ring[ringCursor]
+  if (slot) {
+    slot.ts = Date.now()
+    slot.direction = direction
+    slot.bytes = bytes
+    slot.type = type
+    slot.channel = channel
+    slot.name = name
+    slot.id = id
+  }
+  ringCursor = (ringCursor + 1) % RING_SIZE
+  if (ringFilled < RING_SIZE) ringFilled++
+}
 
 /**
  * File one frame: ring slot, durable counters, and the sinks when it crosses a line.
@@ -263,18 +408,41 @@ export function reportIpcFrame(
       }
     }
   }
-  const slot = ring[ringCursor]
-  if (slot) {
-    slot.ts = Date.now()
-    slot.direction = direction
-    slot.bytes = bytes
-    slot.type = type
-    slot.channel = channel
-    slot.name = name
-    slot.id = id
-  }
-  ringCursor = (ringCursor + 1) % RING_SIZE
-  if (ringFilled < RING_SIZE) ringFilled++
+  recordRing(direction, bytes, type, channel, name, id)
+}
+
+/**
+ * A frame that never existed on the wire: encoding or decoding it ran out of memory.
+ *
+ * Recorded in the ring and counted, but deliberately *not* fed through the size tiers —
+ * the byte count of a frame that could not be built says nothing about the frame limit —
+ * and never through the sinks, which is one of the paths the "report an error over IPC"
+ * loop itself travels. The original payload label is kept in the ring so the next
+ * diagnostic package names the culprit instead of a bare `RangeError`.
+ */
+export function reportIpcAllocationFailure(
+  direction: 'in' | 'out',
+  bytes: number,
+  stage: IpcAllocationStage,
+  channel: string,
+  name: string,
+  id = 0,
+): void {
+  allocationFailures++
+  recordRing(direction, bytes, `allocation-failed:${stage}`, channel, name, id)
+}
+
+/** A frame that was encoded but the transport threw it back. */
+export function reportIpcSendFailure(
+  direction: 'in' | 'out',
+  bytes: number,
+  type: string,
+  channel: string,
+  name: string,
+  id = 0,
+): void {
+  sendFailures++
+  recordRing(direction, bytes, `send-failed:${type}`, channel, name, id)
 }
 
 /**
@@ -305,6 +473,10 @@ export interface IpcFrameStats {
   readonly seen: number
   readonly warned: number
   readonly oversized: number
+  /** Frames the process ran out of memory building; counted apart from `oversized`. */
+  readonly allocationFailures: number
+  /** Encoded frames the transport refused to take. */
+  readonly sendFailures: number
   readonly largestBytes: number
   readonly largestLabel: string
 }
@@ -314,6 +486,8 @@ export function ipcFrameStats(): IpcFrameStats {
     seen: framesSeen,
     warned: warnedFrames,
     oversized: oversizedFrames,
+    allocationFailures,
+    sendFailures,
     largestBytes,
     largestLabel,
   }
@@ -351,7 +525,8 @@ export function formatIpcFrames(limit = 24): string {
   const stats = ipcFrameStats()
   const headline =
     `ipc frames seen=${stats.seen} warned>=${Math.round(IPC_FRAME_WARN_BYTES / MIB)}MiB=${stats.warned} ` +
-    `oversized=${stats.oversized} largest=${Math.round(stats.largestBytes / KIB)}KiB` +
+    `oversized=${stats.oversized} allocationFailed=${stats.allocationFailures} ` +
+    `sendFailed=${stats.sendFailures} largest=${Math.round(stats.largestBytes / KIB)}KiB` +
     (stats.largestLabel.length > 0 ? ` (${stats.largestLabel})` : '')
   const frames = snapshotIpcFrames()
   const shown = limit > 0 ? frames.slice(Math.max(0, frames.length - limit)) : frames
@@ -378,6 +553,8 @@ export function resetIpcFrameDiagnosticsForTests(nowOverride?: () => number): vo
   framesSeen = 0
   warnedFrames = 0
   oversizedFrames = 0
+  allocationFailures = 0
+  sendFailures = 0
   largestBytes = 0
   largestLabel = ''
   for (const slot of ring) {

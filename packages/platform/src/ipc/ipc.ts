@@ -16,11 +16,19 @@ import { URI, type UriComponents } from '../base/uri.js'
 import { CancellationToken, CancellationTokenSource } from '../base/cancellation.js'
 import { CancellationError } from '../base/errors.js'
 import {
-  IPC_FRAME_TOO_LARGE_CODE,
   IPC_FRAME_WARN_BYTES,
+  IpcFrameAllocationError,
   IpcFrameTooLargeError,
+  IpcInvalidFrameError,
+  IpcSendError,
   assertIpcFrameWithinLimit,
+  assertJsonTextWithinFrameLimit,
+  describeFrameValue,
+  frameTarget,
+  isIpcAllocationFailure,
+  reportIpcAllocationFailure,
   reportIpcFrame,
+  reportIpcSendFailure,
 } from './ipcFrameGuard.js'
 
 // -------- Transport abstraction --------
@@ -247,8 +255,49 @@ export function setIpcEncodeObserver(
   encodeObserver = observer
 }
 
+/**
+ * Byte length a frame claims, readable without assuming the value really is a byte array.
+ * The transport is not trusted: a preload bridge under memory pressure has been observed
+ * handing over `null` and plain objects, and reading `.byteLength` off those directly is
+ * precisely the `TypeError` this guards against.
+ */
+function declaredFrameBytes(data: unknown): number {
+  if (data === null || typeof data !== 'object') return 0
+  const bytes = (data as { byteLength?: unknown }).byteLength
+  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > 0 ? bytes : 0
+}
+
+/**
+ * True only for values a codec can index as bytes. `ArrayBuffer.isView` rather than
+ * `instanceof Uint8Array` on purpose: frames cross realm boundaries (preload ↔ renderer),
+ * where `instanceof` is false for the peer's `Uint8Array`. `DataView` has no
+ * `BYTES_PER_ELEMENT` and is correctly rejected.
+ */
+function isBinaryFrame(data: unknown): data is Uint8Array {
+  if (data instanceof Uint8Array) return true
+  return (
+    ArrayBuffer.isView(data) && (data as { BYTES_PER_ELEMENT?: number }).BYTES_PER_ELEMENT === 1
+  )
+}
+
 function encode(msg: IpcMessage): Uint8Array {
-  const data = new TextEncoder().encode(JSON.stringify(msg, replacer))
+  let json: string
+  try {
+    json = JSON.stringify(msg, replacer)
+  } catch (err) {
+    if (isIpcAllocationFailure(err)) throw new IpcFrameAllocationError('stringify', 0)
+    throw err
+  }
+  // Refuse before the encoder allocates anything: a string longer than the byte limit can
+  // never fit, and building the buffer first is what turns a limit into an OOM.
+  assertJsonTextWithinFrameLimit(json.length)
+  let data: Uint8Array
+  try {
+    data = new TextEncoder().encode(json)
+  } catch (err) {
+    if (isIpcAllocationFailure(err)) throw new IpcFrameAllocationError('encode', json.length)
+    throw err
+  }
   // Refuse on the way out as well as on the way in. A peer that cannot decode the
   // frame would die holding it, and the sender is the only side that still has the
   // context to name what it was.
@@ -261,8 +310,24 @@ function decode(data: Uint8Array): IpcMessage {
   // `ChannelServer` autodispatch and `ChannelPair` all funnel through the codec, so
   // this is the one place no inbound path can slip past. The crash this guards
   // against happened inside the `JSON.parse` below — by then it is too late.
-  assertIpcFrameWithinLimit(data.byteLength)
-  return JSON.parse(new TextDecoder().decode(data), reviver) as IpcMessage
+  const bytes = declaredFrameBytes(data)
+  assertIpcFrameWithinLimit(bytes)
+  if (!isBinaryFrame(data)) throw new IpcInvalidFrameError(describeFrameValue(data))
+  let json: string
+  try {
+    json = new TextDecoder().decode(data)
+  } catch (err) {
+    if (isIpcAllocationFailure(err)) throw new IpcFrameAllocationError('decode', bytes)
+    throw err
+  }
+  try {
+    return JSON.parse(json, reviver) as IpcMessage
+  } catch (err) {
+    // The reviver rebuilds `$u8` payloads; under memory pressure that `Uint8Array`
+    // allocation is where the 13GB heap died, not inside `JSON.parse` itself.
+    if (isIpcAllocationFailure(err)) throw new IpcFrameAllocationError('parse', bytes)
+    throw err
+  }
 }
 
 /**
@@ -296,6 +361,11 @@ function serializeError(err: unknown): WireError {
     }
   }
   return { name: 'Error', message: String(err) }
+}
+
+/** Message text of a caught value, without assuming it is an `Error`. */
+function describeThrown(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
 }
 
 /**
@@ -397,18 +467,18 @@ function frameName(msg: IpcMessage): string {
 }
 
 /**
- * Decode one inbound frame, or `undefined` when the guard refused it.
+ * Decode one inbound frame, or `undefined` when the frame was dropped rather than decoded.
  *
- * Swallowing the refusal is the point, not an oversight: the frame cannot be decoded
- * either way, and letting it escape would surface as an `Emitter` listener error —
- * a bare `console.error` with no channel, no size, no name, once per frame. The
- * refusal is reported to the guard's sink instead, which is the only place that can
- * say what was dropped. Recording lives here rather than at each call site so the
- * autodispatch paths, which mount their own `protocol.onMessage`, are covered exactly
- * like the `ChannelPair` path.
+ * Swallowing the drop is the point, not an oversight: the frame cannot be decoded either
+ * way, and letting it escape would surface as an `Emitter` listener error — a bare
+ * `console.error` with no channel, no size, no name, once per frame. The drop is reported
+ * to the guard's sink instead, which is the only place that can say what was dropped.
+ * Recording lives here rather than at each call site so the autodispatch paths, which
+ * mount their own `protocol.onMessage`, are covered exactly like the `ChannelPair` path.
  *
- * A failed decode for any *other* reason still throws: malformed JSON is a protocol
- * bug, and those should stay loud.
+ * Three failure families degrade here: an over-limit frame, a frame the runtime cannot
+ * allocate, and a value that is not a byte array at all. A failed decode for any *other*
+ * reason still throws: malformed JSON is a protocol bug, and those should stay loud.
  */
 function decodeInbound(
   codec: IpcCodec,
@@ -417,6 +487,7 @@ function decodeInbound(
   resolveLabel?: (msg: IpcMessage) => IpcFrameTarget | undefined,
 ): IpcMessage | undefined {
   const observe = instrumentation?.onDecoded
+  const bytes = declaredFrameBytes(data)
   // Timed inside the decode run itself, so the cost covers the codec alone and never the
   // instrument wrapper an embedder may put around it. Skipped entirely when nobody is
   // listening: the steady path pays nothing for a capability no one installed.
@@ -433,11 +504,23 @@ function decodeInbound(
   let msg: IpcMessage
   try {
     const instrument = instrumentation?.instrument
-    msg = instrument ? instrument(run, data.byteLength) : run()
+    msg = instrument ? instrument(run, bytes) : run()
   } catch (err) {
-    if (!(err instanceof IpcFrameTooLargeError)) throw err
-    reportIpcFrame('in', data.byteLength, 'unparsed', '', '')
-    return undefined
+    // Allocation is checked first: it extends `IpcFrameTooLargeError`, and a frame that
+    // could not be built must not be reported as one that broke the size limit.
+    if (err instanceof IpcFrameAllocationError) {
+      reportIpcAllocationFailure('in', bytes, err.stage, '', '')
+      return undefined
+    }
+    if (err instanceof IpcFrameTooLargeError) {
+      reportIpcFrame('in', bytes, 'unparsed', '', '')
+      return undefined
+    }
+    if (err instanceof IpcInvalidFrameError) {
+      reportIpcFrame('in', bytes, 'invalid-frame', '', '')
+      return undefined
+    }
+    throw err
   }
   let channel = frameChannel(msg)
   let name = frameName(msg)
@@ -452,7 +535,7 @@ function decodeInbound(
     }
   }
   const id = frameId(msg)
-  reportIpcFrame('in', data.byteLength, msg.type, channel, name, id)
+  reportIpcFrame('in', bytes, msg.type, channel, name, id)
   // Same boundary as the guard's report: one decode, one entry, now with the label
   // resolved. Nothing is re-parsed and no payload is carried along. Isolated because
   // the observer is diagnostics: a throw in it must not drop the already-decoded frame
@@ -464,7 +547,7 @@ function decodeInbound(
       channel,
       name,
       id,
-      bytes: data.byteLength,
+      bytes,
       startTime,
       durationMs,
     })
@@ -475,10 +558,10 @@ function decodeInbound(
 }
 
 /**
- * Encode one outbound frame, or hand back the oversize error that refused it so the
- * caller can choose its degradation. The frame — not a boolean — is the success value
- * so the payload is serialized exactly once; returns the error object rather than
- * throwing so the happy path allocates nothing extra.
+ * Encode one outbound frame, or hand back the error that refused it so the caller can
+ * choose its degradation. The frame — not a boolean — is the success value so the payload
+ * is serialized exactly once; returns the error object rather than throwing so the happy
+ * path allocates nothing extra.
  */
 function encodeOutbound(
   codec: IpcCodec,
@@ -491,9 +574,25 @@ function encodeOutbound(
   try {
     frame = codec.encode(msg)
   } catch (err) {
-    if (!(err instanceof IpcFrameTooLargeError)) throw err
-    reportIpcFrame('out', err.bytes, msg.type, channel, name, frameId(msg))
-    return err
+    // Allocation first: it is the subclass, and a frame that could not be built must not
+    // be counted against the size limit.
+    if (err instanceof IpcFrameAllocationError) {
+      reportIpcAllocationFailure('out', err.bytes, err.stage, channel, name, frameId(msg))
+      return err
+    }
+    if (err instanceof IpcFrameTooLargeError) {
+      reportIpcFrame('out', err.bytes, msg.type, channel, name, frameId(msg))
+      return err
+    }
+    // A custom codec (the remote tunnel's binary one) may surface a bare `RangeError`
+    // where `defaultCodec` raises the typed error. Normalise it so callers still get a
+    // frame-lifecycle failure rather than an uncaught exception.
+    if (isIpcAllocationFailure(err)) {
+      const allocation = new IpcFrameAllocationError('encode', 0)
+      reportIpcAllocationFailure('out', 0, 'encode', channel, name, frameId(msg))
+      return allocation
+    }
+    throw err
   }
   const durationMs = performance.now() - startTime
   // Same seam as inbound decoding: one measurement, delivered after the frame exists
@@ -562,25 +661,40 @@ export class ChannelClient extends Disposable implements IChannelClient {
   }
 
   /**
-   * Encode and send one frame, settling the caller instead of hanging when the
-   * payload is refused. A refused `request` rejects its pending promise with the
-   * guard's error: an outbound frame the peer could never decode is a caller-visible
-   * failure, and a promise that simply never settles shows up as "the UI froze",
-   * which is far harder to trace back to a size limit.
+   * Encode and send one frame, settling the caller instead of hanging when the frame is
+   * refused or the transport rejects it. A refused `request` rejects its pending promise
+   * with the guard's error: an outbound frame the peer could never decode is a
+   * caller-visible failure, and a promise that simply never settles shows up as "the UI
+   * froze", which is far harder to trace back to a size limit.
    */
   private _send(msg: IpcMessage, channel: string, name: string): void {
     const frame = encodeOutbound(this._codec, msg, channel, name)
     if (frame instanceof IpcFrameTooLargeError) {
-      if (msg.type === 'request') {
-        const pending = this._pendingRequests.get(msg.id)
-        if (pending) {
-          this._pendingRequests.delete(msg.id)
-          pending.reject(frame)
-        }
-      }
+      if (msg.type === 'request') this._rejectPending(msg.id, frame)
       return
     }
-    this._protocol.send(frame)
+    try {
+      this._protocol.send(frame)
+    } catch (err) {
+      reportIpcSendFailure('out', frame.byteLength, msg.type, channel, name, frameId(msg))
+      // Only a request has a caller waiting; an event or cancel that never made it out
+      // has nobody to tell, and the guard's ring already names it.
+      if (msg.type === 'request') {
+        this._rejectPending(
+          msg.id,
+          new IpcSendError(
+            `${frameTarget(msg.type, channel, name, msg.id)}: ${describeThrown(err)}`,
+          ),
+        )
+      }
+    }
+  }
+
+  private _rejectPending(id: number, error: Error): void {
+    const pending = this._pendingRequests.get(id)
+    if (!pending) return
+    this._pendingRequests.delete(id)
+    pending.reject(error)
   }
 
   /**
@@ -754,32 +868,57 @@ export class ChannelServer extends Disposable implements IChannelServer {
   }
 
   /**
-   * Encode and send one frame, degrading an over-limit payload instead of letting it
-   * through. A refused `response` is replaced by a small error response carrying
-   * `IPC_FRAME_TOO_LARGE`, so the caller's promise rejects with something actionable
+   * Encode and send one frame, degrading a frame that cannot be delivered instead of
+   * letting it through. A refused `response` is replaced by a small error response
+   * carrying the guard's code, so the caller's promise rejects with something actionable
    * rather than never settling. An `event` has no pending caller to settle, so it can
    * only be dropped — the guard records it so the next crash report can name it.
    */
   private _send(msg: IpcMessage, channel: string, name: string): void {
     const frame = encodeOutbound(this._codec, msg, channel, name)
     if (frame instanceof IpcFrameTooLargeError) {
-      if (msg.type === 'response') {
-        const target = name.length > 0 ? `${channel}.${name}` : channel
-        this._protocol.send(
-          this._codec.encode({
-            type: 'response',
-            id: msg.id,
-            error: {
-              name: 'IpcFrameTooLargeError',
-              message: `'${target}' produced a ${frame.bytes}-byte reply, over the ${frame.limit}-byte IPC frame limit`,
-              code: IPC_FRAME_TOO_LARGE_CODE,
-            },
-          }),
-        )
-      }
+      if (msg.type === 'response') this._sendDegradedResponse(msg.id, frame, channel, name)
       return
     }
-    this._protocol.send(frame)
+    try {
+      this._protocol.send(frame)
+    } catch {
+      reportIpcSendFailure('out', frame.byteLength, msg.type, channel, name, frameId(msg))
+    }
+  }
+
+  /**
+   * Replace an undeliverable response body with a ~200-byte error response. Even that
+   * encode is guarded: this runs from a `.then`, where a throw becomes an unhandled
+   * rejection — the exact shape that turns one failed frame into a renderer-wide error
+   * storm while the heap is already full.
+   */
+  private _sendDegradedResponse(
+    id: number,
+    cause: IpcFrameTooLargeError,
+    channel: string,
+    name: string,
+  ): void {
+    const target = name.length > 0 ? `${channel}.${name}` : channel
+    const message =
+      cause instanceof IpcFrameAllocationError
+        ? `'${target}' could not be encoded: out of memory at the ${cause.stage} stage`
+        : `'${target}' produced a ${cause.bytes}-byte reply, over the ${cause.limit}-byte IPC frame limit`
+    let frame: Uint8Array
+    try {
+      frame = this._codec.encode({
+        type: 'response',
+        id,
+        error: { name: cause.name, message, code: cause.code },
+      })
+    } catch {
+      return
+    }
+    try {
+      this._protocol.send(frame)
+    } catch {
+      reportIpcSendFailure('out', frame.byteLength, 'response', channel, name, id)
+    }
   }
 
   handleMessage(msg: IpcMessage): void {

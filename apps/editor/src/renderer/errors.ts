@@ -7,7 +7,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { EXPECTED_COMMAND_FAILURE_NAME } from '@universe-editor/extensions-common'
-import { IpcChannelDisposedError, onUnexpectedError } from '@universe-editor/platform'
+import {
+  IPC_FRAME_ALLOCATION_FAILED_CODE,
+  IPC_INVALID_FRAME_CODE,
+  IPC_SEND_FAILED_CODE,
+  IpcChannelDisposedError,
+  onUnexpectedError,
+} from '@universe-editor/platform'
 
 declare const window: {
   addEventListener(
@@ -24,6 +30,25 @@ declare const window: {
       ) => boolean | void)
     | null
   onunhandledrejection: ((event: { reason: unknown; preventDefault(): void }) => void) | null
+}
+
+const BENIGN_IPC_FRAME_CODES: ReadonlySet<string> = new Set([
+  IPC_FRAME_ALLOCATION_FAILED_CODE,
+  IPC_INVALID_FRAME_CODE,
+  IPC_SEND_FAILED_CODE,
+])
+
+const BENIGN_IPC_FRAME_NAMES: ReadonlySet<string> = new Set([
+  'IpcFrameAllocationError',
+  'IpcInvalidFrameError',
+  'IpcSendError',
+])
+
+function isIpcFrameFailure(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, name } = error as { code?: unknown; name?: unknown }
+  if (typeof code === 'string' && BENIGN_IPC_FRAME_CODES.has(code)) return true
+  return typeof name === 'string' && BENIGN_IPC_FRAME_NAMES.has(name)
 }
 
 /**
@@ -57,6 +82,19 @@ export function isBenignError(error: unknown): boolean {
     error instanceof IpcChannelDisposedError ||
     (error instanceof Error && error.name === 'IpcChannelDisposedError')
   ) {
+    return true
+  }
+
+  // Frame-lifecycle failures the IPC layer already degraded and recorded: an allocation
+  // failure while encoding/decoding, a value that was not a byte frame, or a transport
+  // that refused an encoded frame. They reach here as unhandled rejections of the call
+  // that owned the frame (an icon load, a background sync). Logging them would be doubly
+  // wrong: the frame guard has the channel/name, and the report itself travels over IPC —
+  // which is how one exhausted-heap frame became a storm of "Failed to allocate buffer".
+  // A genuine `IPC_FRAME_TOO_LARGE` is deliberately *not* here: an oversized payload is
+  // still actionable and should stay loud. The `name` check covers a duplicate platform
+  // module instance and errors revived from the wire, where `instanceof` does not hold.
+  if (isIpcFrameFailure(error)) {
     return true
   }
 
