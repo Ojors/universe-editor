@@ -31,7 +31,7 @@ import {
 } from './messageImage.js'
 import { MessageActionsSheet } from './MessageActionsSheet.js'
 import { McpServersSheet } from './McpServersSheet.js'
-import { PermissionSheet } from './PermissionSheet.js'
+import { clearPermissionFeedbackDraft, PermissionSheet } from './PermissionSheet.js'
 import { PlanPanel } from './PlanPanel.js'
 import { SessionReportOverlay } from '../report/SessionReportOverlay.js'
 import { RewindPreviewSheet } from './RewindPreviewSheet.js'
@@ -197,8 +197,9 @@ export function SessionPage({
     const cleared = state.permissionCleared
     if (cleared === undefined || handledCleared.current === cleared) return
     handledCleared.current = cleared
+    clearPermissionFeedbackDraft(sessionKey, cleared.requestId)
     if (cleared.source !== 'mobile') notice(strings.pendingResolvedElsewhere)
-  }, [state.permissionCleared])
+  }, [state.permissionCleared, sessionKey])
 
   useEffect(() => {
     if (focusPending !== true) return
@@ -486,6 +487,7 @@ export function SessionPage({
             {permission !== undefined && (
               <PermissionSheet
                 client={client}
+                sessionKey={sessionKey}
                 permission={permission}
                 online={online}
                 onNotice={notice}

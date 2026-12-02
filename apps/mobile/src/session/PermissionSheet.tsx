@@ -18,9 +18,53 @@ export type PermissionCommandClient = Pick<
 
 export interface PermissionSheetProps {
   readonly client: PermissionCommandClient
+  /** Route key of the session the sheet belongs to; drafts survive navigation. */
+  readonly sessionKey: string
   readonly permission: MobilePendingPermission
   readonly online: boolean
   readonly onNotice: (text: string) => void
+}
+
+/**
+ * Feedback typed for a plan review must survive the sheet unmounting when the
+ * user browses another session. Keyed by session + request so a draft can only
+ * be restored onto the request it was written for.
+ */
+const feedbackDrafts = new Map<string, string>()
+
+function draftKey(sessionKey: string, requestId: string): string {
+  return `${sessionKey}\u0000${requestId}`
+}
+
+function readFeedbackDraft(sessionKey: string, requestId: string): string {
+  return feedbackDrafts.get(draftKey(sessionKey, requestId)) ?? ''
+}
+
+function writeFeedbackDraft(sessionKey: string, requestId: string, text: string): void {
+  const key = draftKey(sessionKey, requestId)
+  if (text === '') feedbackDrafts.delete(key)
+  else feedbackDrafts.set(key, text)
+}
+
+/** Drops the draft once the request is submitted or settles. */
+export function clearPermissionFeedbackDraft(sessionKey: string, requestId: string): void {
+  feedbackDrafts.delete(draftKey(sessionKey, requestId))
+}
+
+/**
+ * A session only ever surfaces one pending permission, so drafts attached to
+ * any other request are settled leftovers and must not resurface.
+ */
+function pruneFeedbackDrafts(sessionKey: string, requestId: string): void {
+  const prefix = `${sessionKey}\u0000`
+  const keep = draftKey(sessionKey, requestId)
+  for (const key of feedbackDrafts.keys()) {
+    if (key.startsWith(prefix) && key !== keep) feedbackDrafts.delete(key)
+  }
+}
+
+export function _resetPermissionFeedbackDraftsForTests(): void {
+  feedbackDrafts.clear()
 }
 
 /** How long to wait for `permission_cleared` before falling back to the snapshot. */
@@ -30,27 +74,41 @@ const CODEX_IMPLEMENT_PLAN_OPTION_ID = 'implement_plan'
 /** Kept in sync with `.sheet__textarea--autogrow` (6 x 24px line-height + 20px box). */
 export const FEEDBACK_MAX_HEIGHT_PX = 6 * 24 + 20
 
-export function PermissionSheet({ client, permission, online, onNotice }: PermissionSheetProps) {
+export function PermissionSheet({
+  client,
+  sessionKey,
+  permission,
+  online,
+  onNotice,
+}: PermissionSheetProps) {
   const [busyOption, setBusyOption] = useState<string | undefined>(undefined)
   const [busyAuto, setBusyAuto] = useState<'pause' | 'resume' | undefined>(undefined)
   const [hidden, setHidden] = useState(false)
-  const [feedback, setFeedback] = useState('')
+  const [feedback, setFeedback] = useState(() =>
+    readFeedbackDraft(sessionKey, permission.requestId),
+  )
   const feedbackRef = useAutoGrowTextarea(feedback, { maxHeightPx: FEEDBACK_MAX_HEIGHT_PX })
   const fallbackTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const requestId = permission.requestId
 
   useEffect(() => {
+    pruneFeedbackDrafts(sessionKey, requestId)
     setBusyOption(undefined)
     setBusyAuto(undefined)
     setHidden(false)
-    setFeedback('')
+    setFeedback(readFeedbackDraft(sessionKey, requestId))
     return () => {
       if (fallbackTimer.current !== undefined) {
         clearTimeout(fallbackTimer.current)
         fallbackTimer.current = undefined
       }
     }
-  }, [requestId])
+  }, [sessionKey, requestId])
+
+  const updateFeedback = (text: string): void => {
+    setFeedback(text)
+    writeFeedbackDraft(sessionKey, requestId, text)
+  }
 
   const options = permission.options
 
@@ -65,6 +123,7 @@ export function PermissionSheet({ client, permission, online, onNotice }: Permis
     setBusyOption(optionId)
     try {
       await action()
+      clearPermissionFeedbackDraft(sessionKey, requestId)
       armFallback()
     } catch (error) {
       setBusyOption(undefined)
@@ -174,7 +233,7 @@ export function PermissionSheet({ client, permission, online, onNotice }: Permis
             value={feedback}
             disabled={disabled}
             placeholder={strings.pendingFeedbackPlaceholder}
-            onChange={(event) => setFeedback(event.target.value)}
+            onChange={(event) => updateFeedback(event.target.value)}
           />
           <button
             type="button"

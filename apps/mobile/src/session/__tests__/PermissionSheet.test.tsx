@@ -1,8 +1,9 @@
 import type { MobilePendingPermission } from '@universe-editor/mobile-protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { strings } from '../../strings.js'
 import {
+  _resetPermissionFeedbackDraftsForTests,
   FEEDBACK_MAX_HEIGHT_PX,
   PermissionSheet,
   type PermissionCommandClient,
@@ -39,10 +40,26 @@ function permission(overrides: Partial<MobilePendingPermission> = {}): MobilePen
   }
 }
 
+function renderSheet(client = createClient(), pending = permission(), sessionKey = 'session-a') {
+  return render(
+    <PermissionSheet
+      client={client}
+      sessionKey={sessionKey}
+      permission={pending}
+      online
+      onNotice={vi.fn()}
+    />,
+  )
+}
+
 describe('PermissionSheet', () => {
+  beforeEach(() => {
+    _resetPermissionFeedbackDraftsForTests()
+  })
+
   it('offers durable grants like any other option', () => {
     const client = createClient()
-    render(<PermissionSheet client={client} permission={permission()} online onNotice={vi.fn()} />)
+    renderSheet(client)
 
     expect(screen.getAllByTestId('permission-option')).toHaveLength(3)
     fireEvent.click(screen.getByText('Yes, and allow access'))
@@ -52,7 +69,7 @@ describe('PermissionSheet', () => {
   it('shows a loading state and submits the tapped option', async () => {
     const client = createClient()
     client.resolvePermission.mockImplementation(() => new Promise<void>(() => undefined))
-    render(<PermissionSheet client={client} permission={permission()} online onNotice={vi.fn()} />)
+    renderSheet(client)
 
     const allow = screen.getAllByTestId('permission-option')[0]!
     fireEvent.click(allow)
@@ -66,9 +83,7 @@ describe('PermissionSheet', () => {
     const pending = permission({
       autoResolve: { optionId: 'reject', deadlineAt: 11_000, paused: false },
     })
-    const view = render(
-      <PermissionSheet client={client} permission={pending} online onNotice={vi.fn()} />,
-    )
+    const view = renderSheet(client, pending)
 
     expect(screen.getByTestId('auto-resolve')).toBeTruthy()
     expect(screen.getByText(strings.pendingAutoExecuting(10))).toBeTruthy()
@@ -79,6 +94,7 @@ describe('PermissionSheet', () => {
     view.rerender(
       <PermissionSheet
         client={client}
+        sessionKey="session-a"
         permission={permission({
           autoResolve: { optionId: 'reject', deadlineAt: 11_000, paused: true },
         })}
@@ -93,14 +109,7 @@ describe('PermissionSheet', () => {
 
   it('offers a feedback box for Claude-style plan review and sends it with the rejection', async () => {
     const client = createClient()
-    render(
-      <PermissionSheet
-        client={client}
-        permission={permission({ kind: 'switch_mode' })}
-        online
-        onNotice={vi.fn()}
-      />,
-    )
+    renderSheet(client, permission({ kind: 'switch_mode' }))
 
     const input = screen.getByTestId('permission-feedback')
     fireEvent.change(input, { target: { value: '先补测试' } })
@@ -111,15 +120,54 @@ describe('PermissionSheet', () => {
     )
   })
 
-  it('grows the feedback box with the content and stops at six lines', () => {
-    render(
-      <PermissionSheet
-        client={createClient()}
-        permission={permission({ kind: 'switch_mode' })}
-        online
-        onNotice={vi.fn()}
-      />,
+  it('restores the feedback draft when the sheet unmounts and remounts for the same request', () => {
+    const client = createClient()
+    const pending = permission({ kind: 'switch_mode' })
+    const first = renderSheet(client, pending)
+
+    fireEvent.change(screen.getByTestId('permission-feedback'), { target: { value: '先补测试' } })
+    first.unmount()
+
+    renderSheet(client, pending)
+    expect((screen.getByTestId('permission-feedback') as HTMLTextAreaElement).value).toBe(
+      '先补测试',
     )
+  })
+
+  it('keeps drafts scoped to the session and request they were typed for', () => {
+    const client = createClient()
+    const pending = permission({ kind: 'switch_mode' })
+    const first = renderSheet(client, pending, 'session-a')
+
+    fireEvent.change(screen.getByTestId('permission-feedback'), { target: { value: '草稿' } })
+    first.unmount()
+
+    const otherSession = renderSheet(client, pending, 'session-b')
+    expect((screen.getByTestId('permission-feedback') as HTMLTextAreaElement).value).toBe('')
+    otherSession.unmount()
+
+    renderSheet(client, permission({ kind: 'switch_mode', requestId: 'req-2' }), 'session-a')
+    expect((screen.getByTestId('permission-feedback') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('drops the draft once the feedback is submitted', async () => {
+    const client = createClient()
+    const pending = permission({ kind: 'switch_mode' })
+    const first = renderSheet(client, pending)
+
+    fireEvent.change(screen.getByTestId('permission-feedback'), { target: { value: '先补测试' } })
+    fireEvent.click(screen.getByTestId('permission-feedback-submit'))
+    await waitFor(() =>
+      expect(client.resolvePermission).toHaveBeenCalledWith('req-1', 'reject', '先补测试'),
+    )
+    first.unmount()
+
+    renderSheet(client, pending)
+    expect((screen.getByTestId('permission-feedback') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('grows the feedback box with the content and stops at six lines', () => {
+    renderSheet(createClient(), permission({ kind: 'switch_mode' }))
 
     const input = screen.getByTestId('permission-feedback') as HTMLTextAreaElement
     Object.defineProperty(input, 'scrollHeight', { configurable: true, value: 400 })
@@ -128,23 +176,19 @@ describe('PermissionSheet', () => {
   })
 
   it('does not render feedback for codex plan review (implement_plan contract)', () => {
-    render(
-      <PermissionSheet
-        client={createClient()}
-        permission={permission({
-          kind: 'switch_mode',
-          options: [
-            {
-              optionId: 'implement_plan',
-              name: 'Implement',
-              kind: 'allow_once',
-            },
-            { optionId: 'reject', name: 'No', kind: 'reject_once' },
-          ],
-        })}
-        online
-        onNotice={vi.fn()}
-      />,
+    renderSheet(
+      createClient(),
+      permission({
+        kind: 'switch_mode',
+        options: [
+          {
+            optionId: 'implement_plan',
+            name: 'Implement',
+            kind: 'allow_once',
+          },
+          { optionId: 'reject', name: 'No', kind: 'reject_once' },
+        ],
+      }),
     )
 
     expect(screen.queryByTestId('permission-feedback')).toBeNull()
@@ -154,6 +198,7 @@ describe('PermissionSheet', () => {
     render(
       <PermissionSheet
         client={createClient()}
+        sessionKey="session-a"
         permission={permission()}
         online={false}
         onNotice={vi.fn()}

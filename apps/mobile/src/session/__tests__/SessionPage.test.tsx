@@ -8,7 +8,7 @@ import { StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoredCredentials } from '../../credentials.js'
 import { writeClipboardImage, writeClipboardText } from '../../clipboard.js'
-import { CLEARED_FALLBACK_MS } from '../PermissionSheet.js'
+import { _resetPermissionFeedbackDraftsForTests, CLEARED_FALLBACK_MS } from '../PermissionSheet.js'
 import { MobileClient } from '../../state/mobileClient.js'
 import { FakeTimers, FakeWebSocket, sentFrames } from '../../test/fakes.js'
 import {
@@ -430,6 +430,34 @@ describe('SessionPage snapshot rendering', () => {
     })
 
     expect(screen.queryByTestId('permission-sheet')).toBeNull()
+  })
+
+  it('discards the plan-review feedback draft once the request settles', () => {
+    _resetPermissionFeedbackDraftsForTests()
+    const { harness } = openPage()
+    const pending = {
+      ...pendingPermission(),
+      kind: 'switch_mode' as const,
+      options: [
+        { optionId: 'approve', name: 'Approve', kind: 'allow_once' },
+        { optionId: 'reject', name: 'Revise', kind: 'reject_once' },
+      ],
+    }
+    feed(harness.socket, sessionSnapshotFrame(1, { pendingPermission: pending }))
+    fireEvent.change(screen.getByTestId('permission-feedback'), { target: { value: '先补测试' } })
+
+    feed(harness.socket, {
+      type: 'session_delta',
+      seq: 2,
+      ref: sessionRef('s1'),
+      events: [
+        { type: 'permission_cleared', requestId: 'req-1', reason: 'selected', source: 'pc' },
+      ],
+    })
+    expect(screen.queryByTestId('permission-sheet')).toBeNull()
+
+    feed(harness.socket, sessionSnapshotFrame(3, { pendingPermission: pending }))
+    expect((screen.getByTestId('permission-feedback') as HTMLTextAreaElement).value).toBe('')
   })
 
   it('toasts when the request was handled on the PC', () => {
