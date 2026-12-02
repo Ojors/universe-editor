@@ -122,7 +122,7 @@ describe('classifyCheckResult', () => {
         { code: null, stdout: infoLine, stderr: '', timedOut: true, timeoutMs: 30_000 },
         'ssh',
       ),
-    ).toEqual({ state: 'error', message: 'ssh check timed out after 30000ms' })
+    ).toEqual({ state: 'error', timedOut: true, message: 'ssh check timed out after 30000ms' })
     expect(
       classifyCheckResult(
         {
@@ -134,7 +134,7 @@ describe('classifyCheckResult', () => {
         },
         'wsl',
       ),
-    ).toEqual({ state: 'error', message: 'wsl check timed out after 30000ms' })
+    ).toEqual({ state: 'error', timedOut: true, message: 'wsl check timed out after 30000ms' })
   })
 })
 
