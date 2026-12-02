@@ -70,6 +70,14 @@ export interface FakeFold {
   readonly collapsed: boolean
 }
 
+export interface FakeDecorationsCollection {
+  /** Every payload passed to `set()`, in call order. */
+  readonly setCalls: unknown[][]
+  clearCalls: number
+  set(decorations: readonly unknown[]): string[]
+  clear(): void
+}
+
 const cloneCursors = (cursors: readonly Cursor[]): Cursor[] =>
   cursors.map((cursor) => ({ ...cursor }))
 
@@ -83,6 +91,7 @@ export function createTextEditor(initial: string[], doc: Document = document, wr
   const blurListeners: (() => void)[] = []
   const modelListeners: (() => void)[] = []
   const contentListeners: (() => void)[] = []
+  const decorationCollections: FakeDecorationsCollection[] = []
   const container = doc.createElement('div')
   doc.body.appendChild(container)
 
@@ -453,13 +462,21 @@ export function createTextEditor(initial: string[], doc: Document = document, wr
     removeOverlayWidget: vi.fn((widget: monaco.editor.IOverlayWidget) =>
       widget.getDomNode().remove(),
     ),
-    createDecorationsCollection: vi.fn(
-      () =>
-        ({
-          set: () => [],
-          clear: () => undefined,
-        }) as unknown as monaco.editor.IEditorDecorationsCollection,
-    ),
+    createDecorationsCollection: vi.fn(() => {
+      const collection: FakeDecorationsCollection = {
+        setCalls: [],
+        clearCalls: 0,
+        set(decorations) {
+          collection.setCalls.push([...decorations])
+          return []
+        },
+        clear() {
+          collection.clearCalls += 1
+        },
+      }
+      decorationCollections.push(collection)
+      return collection as unknown as monaco.editor.IEditorDecorationsCollection
+    }),
   }
 
   const rangeOfSelection = (index: number): VimRange => {
@@ -496,6 +513,8 @@ export function createTextEditor(initial: string[], doc: Document = document, wr
       readOnly = value
     },
     isReadOnly: () => readOnly,
+    /** Decoration collections created by the editor (flash / search), in creation order. */
+    decorationCollections: () => [...decorationCollections],
     /** Undo stops currently recorded (one per undoable group). */
     undoDepth: () => undoStack.length,
     /** Simulate typing in Insert mode at every cursor, bypassing keydown (no auto-indent). */

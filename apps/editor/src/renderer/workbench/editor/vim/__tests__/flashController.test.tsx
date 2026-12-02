@@ -59,6 +59,7 @@ describe('flash in the Vim controller', () => {
 
     expect(fake.cursor()).toEqual({ line: 1, column: 9 })
     expect(input.isConnected).toBe(false)
+    expect(fake.decorationCollections().at(-1)?.clearCalls).toBe(1)
   })
 
   it('applies an operator from the cursor to the picked match', () => {
@@ -156,5 +157,52 @@ describe('flash in the Vim controller', () => {
     press(input, 's')
 
     expect(fake.cursor()).toEqual({ line: 1, column: 5 })
+  })
+
+  it('clears match decorations and the overlay when a session is cancelled', () => {
+    const { fake, keys } = createVimHarness(['foo foo foo'], { controller: flashOptions() })
+    keys('s')
+    const container = fake.editor.getContainerDomNode()
+    const input = patternInput(container)
+    typeInto(input, 'foo')
+    press(input, 'Tab')
+
+    const collection = fake.decorationCollections().at(-1)
+    expect(collection).toBeDefined()
+    expect(collection!.setCalls.length).toBeGreaterThan(0)
+    expect(collection!.clearCalls).toBe(0)
+
+    press(input, 'Escape')
+
+    expect(collection!.clearCalls).toBe(1)
+    expect(container.querySelector('.vim-flash-overlay')).toBeNull()
+  })
+
+  it('covers each match with its label', () => {
+    const { fake, keys } = createVimHarness(['foo foo', 'foo foo'], {
+      controller: flashOptions(),
+    })
+    keys('s')
+    const container = fake.editor.getContainerDomNode()
+    const input = patternInput(container)
+    typeInto(input, 'foo')
+    press(input, 'Tab')
+
+    // Fake geometry: top = (line - 1) * 20, height = 20, left = (column - 1) * 8.
+    const labels = [...container.querySelectorAll<HTMLElement>('.vim-flash-label')]
+    expect(labels.map((label) => label.style.top)).toEqual(['0px', '0px', '20px', '20px'])
+    expect(labels.map((label) => label.style.height)).toEqual(['20px', '20px', '20px', '20px'])
+    expect(labels.map((label) => label.style.left)).toEqual(['0px', '32px', '0px', '32px'])
+  })
+
+  it('anchors t labels to the matched character, not the landing cell', () => {
+    const { fake, keys } = createVimHarness(['xa xa xa'], { controller: flashOptions() })
+    keys('ta')
+
+    const labels = [
+      ...fake.editor.getContainerDomNode().querySelectorAll<HTMLElement>('.vim-flash-label'),
+    ]
+    expect(labels).toHaveLength(2)
+    expect(labels.map((label) => label.style.left)).toEqual(['32px', '56px'])
   })
 })

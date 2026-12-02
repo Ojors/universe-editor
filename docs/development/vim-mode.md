@@ -74,7 +74,7 @@ Vim 模式是**工作台级**能力，不在 Monaco 内注册原生命令，也�
 | `flash/flashTypes.ts` | flash 会话形状（`FlashMode` / `FlashStage` / `FlashTarget` / `FlashConfig`）；不碰 DOM，目标收集只读 `FlashEditorSource` |
 | `flash/flashTargets.ts` | 纯目标收集：只扫 `getVisibleRanges()`，按 search / find 生成 span，`t/T` 落点、方向过滤、`maxTargets` 截断、稳定排序，再用 `@universe-editor/workbench-ui` 的 `generateHintLabels` 分配无前缀标签 |
 | `flash/flashLabelState.ts` | 已输入标签前缀的收窄与完整匹配 |
-| `flash/flashOverlay.ts` / `vimFlash.css` | 每编辑器一个绝对定位标签层（不参与文本排版）+ 命中处 decoration；标签跟随 `getScrolledVisiblePosition` |
+| `flash/flashOverlay.ts` / `vimFlash.css` | 每编辑器一个绝对定位标签层（不参与文本排版）+ 命中处 decoration；标签用 `getScrolledVisiblePosition` 的 `top/left/height` 覆盖在匹配字符上（`t/T` 用匹配列 `column`），`dispose` 同步清除 decoration |
 | `flash/flashPrompt.ts` | pattern 输入浮层（Monaco overlay widget + 真实 `<input>`，IME 组合守卫）；文本焦点离开 Monaco，控制器自然放行输入 |
 | `flash/flashHost.ts` | 多编辑器 overlay 生命周期、可见性过滤（同 document / `isConnected` / 有尺寸）、滚动与 layout 防抖重排、pick 时聚焦目标编辑器 |
 | `flash/flashSession.ts` | 会话状态机：pattern / label 两阶段，label 阶段冻结目标；jump / remote / search 由 prompt 或搜索框驱动，find / word 直接捕获标签键；`start()` 在总开关或对应模式开关关闭时返回 false，find / word 另在目标少于 2 个时返回 false，让调用方回退原行为 |

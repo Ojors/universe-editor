@@ -52,7 +52,7 @@ export function createFlashOverlay(editor: VimEditor): FlashOverlay {
       }
       const position = editor.getScrolledVisiblePosition?.({
         lineNumber: target.line,
-        column: target.landingColumn,
+        column: target.column,
       })
       if (position === null || position === undefined) continue
       const label = doc.createElement('span')
@@ -66,10 +66,11 @@ export function createFlashOverlay(editor: VimEditor): FlashOverlay {
       } else {
         label.textContent = target.label
       }
-      const above = position.top >= position.height + 2
+      // Cover the match itself: the line box from getScrolledVisiblePosition is
+      // exactly where the glyphs sit, so no offset or flip is needed.
       label.style.left = `${position.left}px`
-      label.style.top = `${above ? position.top - 2 : position.top + position.height + 2}px`
-      label.style.transform = above ? 'translateY(-100%)' : 'translateY(0)'
+      label.style.top = `${position.top}px`
+      label.style.height = `${position.height}px`
       container.appendChild(label)
     }
     try {
@@ -79,8 +80,9 @@ export function createFlashOverlay(editor: VimEditor): FlashOverlay {
     }
   }
 
-  function clear(): void {
-    if (disposed) return
+  // Dispose must still release the decoration after flipping `disposed`; the
+  // public clear() is guarded so it stays a no-op once torn down.
+  function clearRendered(): void {
     container.replaceChildren()
     try {
       decorations.clear()
@@ -89,10 +91,15 @@ export function createFlashOverlay(editor: VimEditor): FlashOverlay {
     }
   }
 
+  function clear(): void {
+    if (disposed) return
+    clearRendered()
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
-    clear()
+    clearRendered()
     try {
       container.remove()
     } catch {
