@@ -2677,6 +2677,7 @@ describe('ChatBody — display modes', () => {
       cancel: () => {},
       resolveWithSource: () => {},
       cancelWithSource: () => {},
+      steerDraft: observableValue('steer:req-perm', ''),
     }
     act(() => pendingPermission.set(permission, undefined))
     expect(queryByTestId('acp-timeline-hidden-activity')).toBeNull()
@@ -2747,6 +2748,7 @@ describe('ChatBody — display modes', () => {
           cancel: () => {},
           resolveWithSource: () => {},
           cancelWithSource: () => {},
+          steerDraft: observableValue('steer:req-perm-inner', ''),
         },
         undefined,
       ),

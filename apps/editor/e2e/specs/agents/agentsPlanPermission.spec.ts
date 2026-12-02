@@ -129,3 +129,23 @@ test('计划反馈框随内容增高并在六行封顶 @regression', async ({ pa
   await input.fill('single line')
   expect(await input.evaluate((element) => element.clientHeight)).toBeLessThan(grown.clientHeight)
 })
+
+test('计划反馈草稿在切换编辑器 tab 后保留 @regression', async ({ page, workbench }) => {
+  await requestPlan(page, 'off')
+  const input = page.getByTestId('acp-permission-steer-input')
+  await expect(input).toHaveCount(1)
+  await input.fill('keep the worker pool')
+
+  // 打开一个普通文件把会话 tab 挤到后台：ChatBody / 权限卡整体卸载。
+  await workbench.runCommand('workbench.action.files.newUntitledFile')
+  await expect
+    .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorTypeId()))
+    .not.toBe('acp.session')
+
+  await workbench.runCommand('workbench.action.previousEditor')
+  await expect
+    .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorTypeId()))
+    .toBe('acp.session')
+
+  await expect(page.getByTestId('acp-permission-steer-input')).toHaveValue('keep the worker pool')
+})

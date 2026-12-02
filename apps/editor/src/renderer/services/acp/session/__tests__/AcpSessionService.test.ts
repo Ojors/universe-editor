@@ -6933,6 +6933,7 @@ describe('AcpSessionService — stall watchdog', () => {
       cancel: () => {},
       resolveWithSource: () => {},
       cancelWithSource: () => {},
+      steerDraft: observableValue('steer:req-test', ''),
     }
   }
 
@@ -7404,6 +7405,7 @@ describe('AcpSessionService — idle process reaper', () => {
       cancel: () => {},
       resolveWithSource: () => {},
       cancelWithSource: () => {},
+      steerDraft: observableValue('steer:req-test', ''),
     }
   }
 
@@ -8355,6 +8357,7 @@ describe('AcpSessionService — orphan tool-call sweep', () => {
       cancel: () => {},
       resolveWithSource: () => {},
       cancelWithSource: () => {},
+      steerDraft: observableValue('steer:req-test', ''),
     })
     await vi.advanceTimersByTimeAsync(SWEEP_GRACE_MS + 100)
 

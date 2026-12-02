@@ -440,6 +440,11 @@ export interface AcpPendingPermission {
   /** Same as cancel; `reason` distinguishes a user cancel from a supersede. */
   cancelWithSource(source: AcpSettleSource, reason?: AcpSettleReason): void
   /**
+   * 未提交的 steering 文本。挂在请求对象上（而非卡片本地 state）是为了让切换会话 /
+   * 编辑器 tab 卸载卡片后仍能恢复；请求结算或替换时对象被丢弃，草稿随之消失。
+   */
+  readonly steerDraft: ISettableObservable<string>
+  /**
    * ExitPlanMode 的自动执行：人工会话按 `acp.plan.autoExecute`，自动化 Claude plan
    * 会话固定以 bypassPermissions（由 service 附加）。service 持有倒计时，即使会话
    * tab 未挂载也会到点执行；目标选项不在本次 options 里时不附加（正常弹卡）。

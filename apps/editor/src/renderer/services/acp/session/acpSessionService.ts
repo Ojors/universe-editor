@@ -3015,6 +3015,10 @@ export class AcpSessionService
           ...(o.kind !== undefined ? { kind: o.kind } : {}),
         })),
         ...(autoResolve !== undefined ? { autoResolve } : {}),
+        steerDraft: observableValue<string>(
+          `acp.permission.steerDraft.${session.id}.${requestId}`,
+          '',
+        ),
         resolve: (optionId, feedback) => settleSelected(optionId, 'pc', 'selected', feedback),
         cancel: () => settleCancelled('pc', 'cancelled'),
         resolveWithSource: (optionId, source, feedback) =>

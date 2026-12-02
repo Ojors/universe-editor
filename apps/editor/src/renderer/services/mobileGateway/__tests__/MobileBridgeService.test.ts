@@ -1230,6 +1230,7 @@ describe('MobileBridgeService', () => {
       cancel: () => {},
       resolveWithSource: () => {},
       cancelWithSource: () => {},
+      steerDraft: observableValue('steer:req-1', ''),
     }
     first.pendingPermission.set(permission, undefined)
     await flush()
@@ -1455,6 +1456,7 @@ describe('MobileBridgeService commands', () => {
       resolveWithSource: vi.fn(),
       cancelWithSource: vi.fn(),
       ...extra,
+      steerDraft: observableValue(`steer:${requestId}`, ''),
     }
   }
 
@@ -3468,6 +3470,7 @@ describe('MobileBridgeService permission supersede', () => {
           cancel: () => {},
           resolveWithSource: () => {},
           cancelWithSource: () => {},
+          steerDraft: observableValue('steer:req-1', ''),
         },
         undefined,
       )
@@ -3493,6 +3496,7 @@ describe('MobileBridgeService permission supersede', () => {
           cancel: () => {},
           resolveWithSource: () => {},
           cancelWithSource: () => {},
+          steerDraft: observableValue('steer:req-2', ''),
         },
         undefined,
       )

@@ -43,7 +43,10 @@ function ActivePermissionCard({
   pending: AcpPendingPermission
   automation: boolean
 }) {
-  const [steer, setSteer] = useState('')
+  // The draft lives on the request so an editor-tab switch (which unmounts this
+  // card) restores the half-typed steering text; the request object dies on
+  // settle, so nothing needs clearing here.
+  const steer = useObservable(pending.steerDraft)
 
   const allowOnce = pending.options.find((o) => o.kind === 'allow_once')
   const allowAlways = pending.options.find((o) => o.kind === 'allow_always')
@@ -98,7 +101,7 @@ function ActivePermissionCard({
     if (text.length === 0) return
     if (reject) pending.resolve(reject.optionId, text)
     else pending.cancel()
-    setSteer('')
+    pending.steerDraft.set('', undefined)
   }
 
   const autoOptionName = auto
@@ -182,7 +185,7 @@ function ActivePermissionCard({
               'acp.permission.steer.placeholder',
               'Tell Claude what to do instead…',
             )}
-            onChange={(e) => setSteer(e.target.value)}
+            onChange={(e) => pending.steerDraft.set(e.target.value, undefined)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()

@@ -50,6 +50,7 @@ function planPermission(overrides?: Partial<AcpPendingPermission>): AcpPendingPe
     cancel: () => {},
     resolveWithSource: () => {},
     cancelWithSource: () => {},
+    steerDraft: observableValue('steer:req-1', ''),
     ...overrides,
   }
 }
@@ -127,6 +128,7 @@ function bashPermission(): AcpPendingPermission {
     cancel: () => {},
     resolveWithSource: () => {},
     cancelWithSource: () => {},
+    steerDraft: observableValue('steer:req-2', ''),
   }
 }
 
@@ -236,6 +238,47 @@ describe('PermissionCard steering (ExitPlanMode)', () => {
     fireEvent.click(screen.getByTestId('acp-permission-steer-submit'))
 
     expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it('restores the steering draft after the card remounts (session switch)', () => {
+    const pending = planPermission()
+    const first = renderCard(pending)
+    fireEvent.change(screen.getByTestId('acp-permission-steer-input'), {
+      target: { value: 'keep the worker pool' },
+    })
+
+    first.unmount() // switching editor tabs unmounts the card, not the request
+    renderCard(pending)
+
+    expect((screen.getByTestId('acp-permission-steer-input') as HTMLTextAreaElement).value).toBe(
+      'keep the worker pool',
+    )
+  })
+
+  it('drops the draft once the steering instruction is submitted', () => {
+    const pending = planPermission()
+    const first = renderCard(pending)
+    fireEvent.change(screen.getByTestId('acp-permission-steer-input'), {
+      target: { value: 'use a worker pool' },
+    })
+    fireEvent.click(screen.getByTestId('acp-permission-steer-submit'))
+
+    first.unmount()
+    renderCard(pending)
+
+    expect((screen.getByTestId('acp-permission-steer-input') as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it('starts a fresh draft for a new permission request', () => {
+    const first = renderCard(planPermission())
+    fireEvent.change(screen.getByTestId('acp-permission-steer-input'), {
+      target: { value: 'old request text' },
+    })
+
+    first.unmount()
+    renderCard(planPermission({ requestId: 'req-2' }))
+
+    expect((screen.getByTestId('acp-permission-steer-input') as HTMLTextAreaElement).value).toBe('')
   })
 
   it('does not render the steering input for a non-plan permission', () => {

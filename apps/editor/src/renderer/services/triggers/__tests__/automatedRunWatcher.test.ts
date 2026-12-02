@@ -125,6 +125,7 @@ function pendingPermission(): AcpPendingPermission {
     cancel: () => undefined,
     resolveWithSource: () => undefined,
     cancelWithSource: () => undefined,
+    steerDraft: observableValue('steer:req-1', ''),
   }
 }
 
