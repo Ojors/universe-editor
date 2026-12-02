@@ -13,6 +13,7 @@ import {
   REMOTE_PROBE_TIMEOUT_MS,
   REMOTE_START_TIMEOUT_MS,
   REMOTE_STOP_TIMEOUT_MS,
+  RemoteControlTimeoutError,
   buildCheckCommand,
   buildDeployRemoteScript,
   buildDeployScriptBody,
@@ -318,7 +319,7 @@ describe('classifyCheckResult timeout', () => {
         },
         'ssh',
       ),
-    ).toEqual({ state: 'error', message: 'ssh check timed out after 30000ms' })
+    ).toEqual({ state: 'error', timedOut: true, message: 'ssh check timed out after 30000ms' })
   })
 
   it('ignores a half-written daemon info line once the run timed out', () => {
@@ -327,13 +328,13 @@ describe('classifyCheckResult timeout', () => {
         { code: null, stdout: infoLine, stderr: '', timedOut: true, timeoutMs: 30_000 },
         'wsl',
       ),
-    ).toEqual({ state: 'error', message: 'wsl check timed out after 30000ms' })
+    ).toEqual({ state: 'error', timedOut: true, message: 'wsl check timed out after 30000ms' })
   })
 
   it('omits the budget when timeoutMs is unknown', () => {
     expect(
       classifyCheckResult({ code: null, stdout: '', stderr: '', timedOut: true }, 'ssh'),
-    ).toEqual({ state: 'error', message: 'ssh check timed out' })
+    ).toEqual({ state: 'error', timedOut: true, message: 'ssh check timed out' })
   })
 })
 
@@ -835,13 +836,8 @@ describe('RemoteDeployer platform probing', () => {
     )
   })
 
-  it('retries a timed-out uname probe once in a fresh session, then fails', async () => {
+  it('fails fast on a uname probe timeout with a retryable error, without the windows probe', async () => {
     const commands: string[] = []
-    const warnings: string[] = []
-    const logger = {
-      info: () => {},
-      warn: (message: string) => warnings.push(message),
-    } as unknown as ILogger
     const runner: RemoteRunner = (_command, args) => {
       commands.push(args[args.length - 1]!)
       return Promise.resolve({
@@ -852,83 +848,14 @@ describe('RemoteDeployer platform probing', () => {
         timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
       })
     }
-    const deployer = new RemoteDeployer({ runner, logger, serverVersion: '0.0.0' })
-    await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
+    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
+    const failure = deployer.checkRemoteServer('user@host')
+    await expect(failure).rejects.toBeInstanceOf(RemoteControlTimeoutError)
+    await expect(failure).rejects.toThrow(
       `failed to probe remote platform: uname probe timed out after ${REMOTE_PROBE_TIMEOUT_MS}ms`,
     )
-    expect(commands).toEqual([buildUnameCommand(), buildUnameCommand()])
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain('uname probe timed out')
-    expect(warnings[0]).toContain('attempt 1/2')
-  })
-
-  it('recovers when the retried uname probe succeeds', async () => {
-    const commands: string[] = []
-    let unameCalls = 0
-    const runner: RemoteRunner = (_command, args) => {
-      const remote = args[args.length - 1]!
-      commands.push(remote)
-      if (remote === buildUnameCommand()) {
-        unameCalls += 1
-        return Promise.resolve(
-          unameCalls === 1
-            ? {
-                code: null,
-                stdout: '',
-                stderr: '',
-                timedOut: true,
-                timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
-              }
-            : { code: 0, stdout: 'Linux x86_64\n', stderr: '' },
-        )
-      }
-      return Promise.resolve({ code: 3, stdout: '', stderr: '' })
-    }
-    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
-    await expect(deployer.checkRemoteServer('user@host')).resolves.toEqual({
-      state: 'not-running',
-    })
-    expect(commands).toEqual([buildUnameCommand(), buildUnameCommand(), buildCheckCommand('0.0.0')])
-  })
-
-  it('retries a timed-out windows probe once in a fresh session', async () => {
-    const calls: { remote: string; timeoutMs?: number }[] = []
-    let windowsProbeCalls = 0
-    const runner: RemoteRunner = (_command, args, options) => {
-      const remote = args[args.length - 1]!
-      calls.push({
-        remote,
-        ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-      })
-      if (remote === buildUnameCommand()) {
-        return Promise.resolve({ code: 1, stdout: '', stderr: 'not recognized' })
-      }
-      if (remote === buildWindowsProbeCommand()) {
-        windowsProbeCalls += 1
-        return Promise.resolve(
-          windowsProbeCalls === 1
-            ? {
-                code: null,
-                stdout: '',
-                stderr: '',
-                timedOut: true,
-                timeoutMs: REMOTE_PROBE_TIMEOUT_MS,
-              }
-            : { code: 0, stdout: 'UNIVERSE_REMOTE_OS=Windows_NT.AMD64\r\n', stderr: '' },
-        )
-      }
-      return Promise.resolve({ code: 3, stdout: '', stderr: '' })
-    }
-    const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
-    await expect(deployer.checkRemoteServer('user@host')).resolves.toEqual({
-      state: 'not-running',
-    })
-    expect(calls).toEqual([
-      { remote: buildUnameCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
-      { remote: buildWindowsProbeCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
-      { remote: buildWindowsProbeCommand(), timeoutMs: REMOTE_PROBE_TIMEOUT_MS },
-      { remote: buildWindowsCheckCommand('0.0.0'), timeoutMs: REMOTE_CHECK_TIMEOUT_MS },
-    ])
+    // A fresh ssh over the same stalled tunnel does not help: bring-up retries later.
+    expect(commands).toEqual([buildUnameCommand()])
   })
 
   it('reports the windows probe timeout as the failure reason', async () => {
@@ -948,14 +875,12 @@ describe('RemoteDeployer platform probing', () => {
       })
     }
     const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
-    await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
+    const failure = deployer.checkRemoteServer('user@host')
+    await expect(failure).rejects.toBeInstanceOf(RemoteControlTimeoutError)
+    await expect(failure).rejects.toThrow(
       `failed to probe remote platform: uname did not identify the OS (uname: not found); windows probe timed out after ${REMOTE_PROBE_TIMEOUT_MS}ms`,
     )
-    expect(commands).toEqual([
-      buildUnameCommand(),
-      buildWindowsProbeCommand(),
-      buildWindowsProbeCommand(),
-    ])
+    expect(commands).toEqual([buildUnameCommand(), buildWindowsProbeCommand()])
   })
 
   it('throws failed-to-probe when neither uname nor the windows probe identify the host', async () => {
@@ -970,10 +895,12 @@ describe('RemoteDeployer platform probing', () => {
       return Promise.resolve({ code: 0, stdout: '%OS%\n', stderr: '' })
     }
     const deployer = new RemoteDeployer({ runner, serverVersion: '0.0.0' })
-    await expect(deployer.checkRemoteServer('user@host')).rejects.toThrow(
+    const failure = deployer.checkRemoteServer('user@host')
+    await expect(failure).rejects.toThrow(
       'failed to probe remote platform: uname did not identify the OS (uname: not found); windows probe did not report UNIVERSE_REMOTE_OS (exit 0)',
     )
-    // Non-timeout failures are not retried.
+    // A definite answer is not a timeout: bring-up must not retry it.
+    await expect(failure).rejects.not.toBeInstanceOf(RemoteControlTimeoutError)
     expect(commands).toEqual([buildUnameCommand(), buildWindowsProbeCommand()])
   })
 

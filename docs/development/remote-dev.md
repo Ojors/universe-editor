@@ -151,10 +151,11 @@ win32 整体 toLowerCase），但**所有拿它做字符串前缀匹配的对侧
 `cmd /c "echo UNIVERSE_REMOTE_OS=%OS%.%PROCESSOR_ARCHITECTURE%"`（cmd 与 PowerShell 两种默认 shell 都能执行）；
 `AMD64` → x64、`ARM64` → arm64。
 
-**探测超时重试**：单条只读探测命令（uname / windows probe）超时后，立即用新的 ssh 进程重试一次；非超时失败不重试，
-两次都超时才报 `failed to probe remote platform`。这针对编辑器重启后首个 ssh 会话「已认证但静默」的瞬时故障
-（实测新会话 1–3s 恢复）；代价是传输真正不可达时探测失败最多推迟到约 60–90s。start/stop/deploy 等有副作用的
-命令永不自动重试。
+**控制面超时重试**：只读的探测 / check（uname、windows probe、`bootstrap check`）超时抛
+`RemoteControlTimeoutError`，由 `remoteConnectionMainService._bringUp` 等 5s 后**整体重跑 bring-up**，最多 2 次，
+期间不报 `failed`；非超时失败不重试。不在命令层立即换新 ssh 进程重试：实测（反向隧道 `-R` 空闲数小时后）卡顿
+发生在共享隧道上，30–60s 内所有新 ssh 会话一起卡住，立即重试无效。代价是传输真正静默时失败最多推迟到约 100s。
+start/stop/deploy 等有副作用的命令永不自动重试。
 
 **命令契约与 git-bash 拒绝**：所有 Windows 远端命令是单条 `cmd /d /s /c "<body>"`，body 禁双引号、禁 `$`、
 禁反引号，行首必须 `cd /d %USERPROFILE%&`（Win32-OpenSSH 对 admin 会话初始 cwd 是 System32，本机非 admin

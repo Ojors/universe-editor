@@ -66,6 +66,7 @@ import { processLifecycle } from '../process/processLifecycle.js'
 import { buildChildEnv } from '../process/env.js'
 import { decodeDiagnostic } from '../process/decode.js'
 import {
+  RemoteControlTimeoutError,
   RemoteDeployer,
   defaultRemoteSpawner,
   parseDaemonInfoLine,
@@ -170,6 +171,12 @@ const RECONNECT_DAEMON_PROBE_AFTER_MS = 15_000
 const RECONNECT_DAEMON_PROBE_INTERVAL_MS = 30_000
 /** Fresh-connection recoveries allowed per outage before giving up. */
 const MAX_DAEMON_GENERATION_RECOVERIES = 2
+/**
+ * Whole bring-up re-runs after a control-plane timeout. An idle tunnel was seen
+ * stalling every new ssh session for 30–60s, so an immediate retry is useless.
+ */
+const MAX_BRING_UP_TIMEOUT_RETRIES = 2
+const BRING_UP_TIMEOUT_RETRY_DELAY_MS = 5_000
 
 const PERMANENT_RECONNECT_CODES: ReadonlySet<string> = new Set([
   RemoteConnectionErrorCode.InvalidToken,
@@ -293,6 +300,7 @@ export interface RemoteConnectionMainServiceOptions {
   readonly deployerOptions?: { bundleDir?: string; serverVersion?: string }
   readonly getUserDataDir?: () => string
   readonly skipDeployCheck?: boolean
+  readonly bringUpTimeoutRetryDelayMs?: number
 }
 
 export class RemoteConnectionMainService extends Disposable implements IRemoteConnectionService {
@@ -306,6 +314,7 @@ export class RemoteConnectionMainService extends Disposable implements IRemoteCo
   private readonly _deployerOptions: { bundleDir?: string; serverVersion?: string } | undefined
   private readonly _getUserDataDir: () => string
   private readonly _skipDeployCheck: boolean
+  private readonly _bringUpTimeoutRetryDelayMs: number
   private readonly _entries = new Map<string, ConnectionEntry>()
   private readonly _onDidChangeState = this._register(new Emitter<IRemoteConnectionStateChange>())
   readonly onDidChangeState: Event<IRemoteConnectionStateChange> = this._onDidChangeState.event
@@ -334,6 +343,8 @@ export class RemoteConnectionMainService extends Disposable implements IRemoteCo
     this._deployerOptions = options.deployerOptions
     this._getUserDataDir = options.getUserDataDir ?? (() => '')
     this._skipDeployCheck = options.skipDeployCheck ?? false
+    this._bringUpTimeoutRetryDelayMs =
+      options.bringUpTimeoutRetryDelayMs ?? BRING_UP_TIMEOUT_RETRY_DELAY_MS
   }
 
   /** Lazily built — constructing it is only meaningful on Windows with WSL. */
@@ -610,6 +621,7 @@ export class RemoteConnectionMainService extends Disposable implements IRemoteCo
 
   private async _bringUp(entry: ConnectionEntry): Promise<IRemoteConnection> {
     let repaired = false
+    let timeoutRetries = 0
     for (;;) {
       try {
         this._logger.info(`[remote:${entry.authority}] bring-up via ${entry.transport}`)
@@ -651,6 +663,24 @@ export class RemoteConnectionMainService extends Disposable implements IRemoteCo
               }`,
             )
           })
+          continue
+        }
+        if (
+          err instanceof RemoteControlTimeoutError &&
+          timeoutRetries < MAX_BRING_UP_TIMEOUT_RETRIES
+        ) {
+          timeoutRetries++
+          this._logger.warn(
+            `[remote:${entry.authority}] bring-up timed out (${message}); retrying in ` +
+              `${this._bringUpTimeoutRetryDelayMs}ms (${timeoutRetries}/${MAX_BRING_UP_TIMEOUT_RETRIES})`,
+          )
+          this._teardownConnection(entry)
+          this._teardownDirect(entry)
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, this._bringUpTimeoutRetryDelayMs).unref?.()
+          })
+          // Closed or disposed while waiting: the entry already left bring-up.
+          if (this._disposed || entry.state === 'idle' || entry.state === 'disposed') throw err
           continue
         }
         this._logger.error(`[remote:${entry.authority}] bring-up failed: ${message}`)
@@ -877,8 +907,10 @@ export class RemoteConnectionMainService extends Disposable implements IRemoteCo
           `Automatic Node.js installation failed: Node.js is still missing on the remote host '${authority}' after installing the private runtime. Install Node.js 20 or later on the remote machine and reconnect. If Node.js is managed by nvm, make sure it is available in non-interactive SSH sessions (e.g. symlink it into /usr/local/bin or export PATH in ~/.bashrc before the interactivity check).`,
         )
       }
-      case 'error':
-        throw new Error(`remote check failed for '${authority}': ${check.message}`)
+      case 'error': {
+        const message = `remote check failed for '${authority}': ${check.message}`
+        throw check.timedOut ? new RemoteControlTimeoutError(message) : new Error(message)
+      }
     }
   }
 

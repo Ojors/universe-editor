@@ -33,7 +33,7 @@ import {
   type IRemoteEnvironment,
 } from '@universe-editor/platform'
 import { NodeSocket } from '@universe-editor/node-services'
-import { findFreePort, type RemoteDeployPhase } from '../remoteDeploy.js'
+import { RemoteControlTimeoutError, findFreePort, type RemoteDeployPhase } from '../remoteDeploy.js'
 import {
   RemoteConnectionMainService,
   type IRemoteConnectionStateChange,
@@ -1084,6 +1084,66 @@ describe('RemoteConnectionMainService wsl mode', () => {
     const ping = conn.getChannel('test').call<string>('ping')
     await vi.waitFor(() => expect(wsl.states.at(-1)?.state).toBe('connected'), { timeout: 5000 })
     await expect(ping).resolves.toBe('pong')
+  })
+
+  describe('control-plane timeout retry', () => {
+    function makeFlakyCheckService(
+      daemon: FakeDaemon,
+      failures: readonly Error[],
+    ): MadeWsl & { checks: () => number } {
+      const { deployer, calls } = makeFakeWslDeployer(daemon)
+      const realCheck = deployer.checkRemoteServer.bind(deployer)
+      let checks = 0
+      deployer.checkRemoteServer = async (distro: string) => {
+        const failure = failures[checks++]
+        if (failure) throw failure
+        return realCheck(distro)
+      }
+      const states: IRemoteConnectionStateChange[] = []
+      const svc = new RemoteConnectionMainService(
+        {
+          wslDeployer: deployer,
+          bringUpTimeoutRetryDelayMs: 0,
+          getUserDataDir: () => '/tmp/ue-test',
+        },
+        undefined,
+      )
+      svc.onDidChangeState((s) => states.push(s))
+      return { svc, calls, states, checks: () => checks }
+    }
+
+    it('re-runs bring-up after control-plane timeouts without reporting failure', async () => {
+      const daemon = await startDaemon()
+      const timeout = new RemoteControlTimeoutError('ssh check timed out after 30000ms')
+      const flaky = makeFlakyCheckService(daemon, [timeout, timeout])
+      made = flaky
+
+      await expect(flaky.svc.getConnection('wsl+ubuntu')).resolves.toBeDefined()
+      expect(flaky.checks()).toBe(3)
+      expect(flaky.states.map((s) => s.state)).not.toContain('failed')
+      expect(flaky.states.at(-1)?.state).toBe('connected')
+    })
+
+    it('fails once the timeout retries are used up', async () => {
+      const daemon = await startDaemon()
+      const timeout = new RemoteControlTimeoutError('ssh check timed out after 30000ms')
+      const flaky = makeFlakyCheckService(daemon, [timeout, timeout, timeout])
+      made = flaky
+
+      await expect(flaky.svc.getConnection('wsl+ubuntu')).rejects.toBe(timeout)
+      expect(flaky.checks()).toBe(3)
+      expect(flaky.states.at(-1)?.state).toBe('failed')
+    })
+
+    it('does not retry a definite (non-timeout) failure', async () => {
+      const daemon = await startDaemon()
+      const flaky = makeFlakyCheckService(daemon, [new Error('permission denied')])
+      made = flaky
+
+      await expect(flaky.svc.getConnection('wsl+ubuntu')).rejects.toThrow('permission denied')
+      expect(flaky.checks()).toBe(1)
+      expect(flaky.states.at(-1)?.state).toBe('failed')
+    })
   })
 
   it('forwards deployerOptions to the internally-built WslDeployer', () => {
