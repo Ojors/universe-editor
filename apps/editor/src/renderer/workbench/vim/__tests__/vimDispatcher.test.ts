@@ -960,6 +960,25 @@ describe('VimDispatcher editor strokes', () => {
       { id: 'leader.explorer', keys: ['space', 'e'], command: 'workbench.view.explorer' },
     ]
 
+    it('leaves every stroke to a focused Vim text input', () => {
+      let focused = true
+      const handleStroke = vi.fn(() => true)
+      editorSurface({ handleStroke, isVimTextInputFocused: () => focused })
+      const vim = createVim({ getEffectiveKeymap: () => leaderKeymap })
+      const { dispatcher, commands } = createDispatcher({ vim })
+
+      // A space in the flash prompt / search box is literal text, not the leader.
+      expect(dispatcher.handleKeyDown(doc, press(' '))).toBe(false)
+      expect(dispatcher.handleKeyDown(doc, press('e'))).toBe(false)
+      expect(commands).not.toHaveBeenCalled()
+      expect(handleStroke).not.toHaveBeenCalled()
+
+      focused = false
+      dispatcher.handleKeyDown(doc, press(' '))
+      dispatcher.handleKeyDown(doc, press('e'))
+      expect(commands).toHaveBeenCalledWith('workbench.view.explorer', { count: 1 })
+    })
+
     it('hands the leader to the core as the awaited character', () => {
       const handleStroke = vi.fn(() => true)
       editorSurface({ handleStroke, isAwaitingCharArg: () => true })

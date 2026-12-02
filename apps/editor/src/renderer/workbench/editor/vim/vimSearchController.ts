@@ -11,6 +11,7 @@ import { localize, type IContextKeyService, type IDisposable } from '@universe-e
 import {
   findAllVimMatches,
   findVimMatch,
+  findVimWordAtCursor,
   getLastVimSearch,
   isVimKeywordChar,
   oppositeSearchDirection,
@@ -35,6 +36,17 @@ interface ISearchConfiguration {
   get<T>(key: string): T | undefined
 }
 
+export interface VimSearchFlashBridge {
+  /** The box opened: label the search from `origin` as the pattern is typed. */
+  start(origin: VimPosition, direction: VimSearchDirection, count: number): void
+  update(pattern: string, caseSensitive: boolean, wholeWord: boolean): void
+  /** `Tab`: freeze the current targets and hand the label keys to flash. */
+  enterLabelStage(): boolean
+  isLabelStage(): boolean
+  handleLabelKey(event: KeyboardEvent): boolean
+  cancel(): void
+}
+
 export interface VimSearchControllerOptions {
   readonly editor: VimEditor
   readonly configService: ISearchConfiguration
@@ -43,12 +55,40 @@ export interface VimSearchControllerOptions {
   readonly getCursor: () => VimPosition
   /** Move the cursor and scroll it into view when it left the viewport. */
   readonly moveCursor: (position: VimPosition) => void
+  readonly flash?: VimSearchFlashBridge
+}
+
+export interface VimSearchWordFlash {
+  readonly pattern: string
+  readonly caseSensitive: boolean
+  readonly origin: VimPosition
 }
 
 export interface VimSearchController extends IDisposable {
   open(direction: VimSearchDirection, count: number): void
   repeat(reverse: boolean, count: number): void
   searchWord(direction: VimSearchDirection, count: number): void
+  /** `* / #`: the word under the cursor and its case mode, for a flash label session. */
+  prepareWordFlash(): VimSearchWordFlash | null
+  /** Remember a flash word search before its labels are picked, so `n` / `N` survive a cancel. */
+  rememberSearch(spec: {
+    readonly pattern: string
+    readonly caseSensitive: boolean
+    readonly wholeWord: boolean
+    readonly direction: VimSearchDirection
+  }): void
+  /** The search box owns the keyboard (labels or pattern typing). */
+  isInputFocused(): boolean
+  /** A flash label pick: remember the search, close the box, and move when the pick is local. */
+  acceptFlashPick(
+    spec: {
+      readonly pattern: string
+      readonly caseSensitive: boolean
+      readonly wholeWord: boolean
+      readonly direction: VimSearchDirection
+    },
+    position?: VimPosition,
+  ): void
   /**
    * Normal-mode Escape (`:nohlsearch`): drop persistent highlights until the next
    * search command. Returns whether any were showing, so the caller can tell a
@@ -143,11 +183,25 @@ export function createVimSearchController(
       event.stopImmediatePropagation()
       return
     }
+    if (options.flash?.isLabelStage() === true) {
+      if (event.key === 'Escape') {
+        options.flash.cancel()
+      } else if (options.flash.handleLabelKey(event)) {
+        return
+      }
+    }
     if (event.key === 'Enter') {
       event.preventDefault()
       event.stopPropagation()
       event.stopImmediatePropagation()
       commitSearch()
+      return
+    }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      event.stopPropagation()
+      event.stopImmediatePropagation()
+      options.flash?.enterLabelStage()
       return
     }
     if (event.key === 'Escape') {
@@ -445,6 +499,7 @@ export function createVimSearchController(
       searchOrigin = null
       searchWidget?.clearHint()
       searchWidget?.hide()
+      options.flash?.cancel()
       setSearchFocused(false)
       clearSearchHighlight()
       if (restoreOrigin && origin !== null) setPosition(origin)
@@ -470,6 +525,7 @@ export function createVimSearchController(
     widget.clearHint()
     syncSearchCaseUi(resolveCurrentSearch(''))
     widget.show()
+    options.flash?.start(searchOrigin, direction, searchOpenCount)
     if (highlightSearch && !searchHighlightSuppressed) renderStoredHighlights()
     queueMicrotask(() => {
       if (searchOrigin === null) return
@@ -486,6 +542,7 @@ export function createVimSearchController(
     const raw = widget.input.value
     const pattern = resolveCurrentSearch(raw)
     syncSearchCaseUi(pattern)
+    options.flash?.update(pattern.text, pattern.caseSensitive, false)
 
     if (raw.length === 0) {
       cancelPreviewHighlightTimer()
@@ -621,6 +678,57 @@ export function createVimSearchController(
   }
 
   /**
+   * `*` / `#` with flash labels: the keyword under the cursor and the case mode
+   * the search box would use, so the labels match the eventual last search.
+   */
+  function prepareWordFlash(): VimSearchWordFlash | null {
+    const model = editor.getModel()
+    if (model === null) return null
+    const origin = primaryPosition()
+    const word = findVimWordAtCursor(model, origin)
+    if (word === null) return null
+    const pattern = resolveCurrentSearch(word.word)
+    return { pattern: pattern.text, caseSensitive: pattern.caseSensitive, origin }
+  }
+
+  function rememberSearch(spec: {
+    readonly pattern: string
+    readonly caseSensitive: boolean
+    readonly wholeWord: boolean
+    readonly direction: VimSearchDirection
+  }): void {
+    searchHighlightSuppressed = false
+    setLastVimSearch({
+      text: spec.pattern,
+      direction: spec.direction,
+      caseSensitive: spec.caseSensitive,
+      wholeWord: spec.wholeWord,
+    })
+  }
+
+  function acceptFlashPick(
+    spec: {
+      readonly pattern: string
+      readonly caseSensitive: boolean
+      readonly wholeWord: boolean
+      readonly direction: VimSearchDirection
+    },
+    position?: VimPosition,
+  ): void {
+    searchHighlightSuppressed = false
+    setLastVimSearch({
+      text: spec.pattern,
+      direction: spec.direction,
+      caseSensitive: spec.caseSensitive,
+      wholeWord: spec.wholeWord,
+    })
+    if (position !== undefined) setPosition(position)
+    closeSearch(false, true)
+    if (highlightSearch) refreshSearchHighlights()
+    else clearSearchHighlight()
+  }
+
+  /**
    * `*` / `#`: search for the keyword under the cursor with Vim's `\<...\>`
    * whole-word boundaries, so `foo` never matches inside `fooBar`. The stored
    * `wholeWord` flag keeps `n` / `N` on the same semantics.
@@ -714,6 +822,10 @@ export function createVimSearchController(
     open: openSearch,
     repeat: repeatSearch,
     searchWord,
+    prepareWordFlash,
+    rememberSearch,
+    isInputFocused: () => searchFocused,
+    acceptFlashPick,
     clearHighlights() {
       const wasShowing = highlightsShown
       searchHighlightSuppressed = true

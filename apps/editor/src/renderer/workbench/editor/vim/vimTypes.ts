@@ -319,6 +319,15 @@ export type VimCommand =
     }
   /** `s`: delete characters under the cursor and enter Insert. */
   | { readonly type: 'substitute-char'; readonly count: number }
+  /** `s` / Visual `s` with flash enabled: pick a visible match by label. */
+  | { readonly type: 'flash-jump'; readonly count: number }
+  /** Operator-pending `r`: apply the operator from the cursor to a picked label. */
+  | {
+      readonly type: 'flash-operator'
+      readonly operator: VimOperator
+      readonly count: number
+      readonly operatorCount: number
+    }
   /** `Ctrl+E` / `Ctrl+Y`: scroll the viewport by screen lines, keeping the cursor visible. */
   | {
       readonly type: 'scroll-viewport'
@@ -437,6 +446,8 @@ export interface VimKeyContext {
   readonly multiCursor: MultiCursorKind
   /** Monaco's selection count; one non-empty mouse selection is not "multiple". */
   readonly selectionCount: number
+  /** The controller has a flash host and `vim.flash.enabled` is on. */
+  readonly flashEnabled?: boolean
 }
 
 export interface VimEdit {
@@ -478,6 +489,16 @@ export interface VimEditor {
   getBottomForLineNumber(lineNumber: number): number
   /** Content Y of the display row containing a position; absent in fakes without layout. */
   getTopForPosition?(lineNumber: number, column: number): number
+  /** Viewport-relative caret geometry for flash labels; absent in fakes without layout. */
+  getScrolledVisiblePosition?(position: VimMonacoPosition): {
+    readonly top: number
+    readonly left: number
+    readonly height: number
+  } | null
+  /** Flash labels must follow scrolling; absent in fakes without layout. */
+  onDidScrollChange?(listener: () => void): { dispose(): void }
+  /** Flash labels must follow font/layout changes; absent in fakes without layout. */
+  onDidLayoutChange?(listener: () => void): { dispose(): void }
   setScrollTop(scrollTop: number, scrollType?: number): void
   /** `wrappingColumn > 0` means soft wrapping is on (Monaco reports it in layout info). */
   getLayoutInfo(): { height: number; wrappingColumn?: number }

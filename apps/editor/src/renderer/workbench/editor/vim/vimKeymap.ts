@@ -629,7 +629,7 @@ export const SIMPLE_COMMANDS: ReadonlyMap<string, VimSimpleCommandDef> = new Map
     's',
     {
       create: (count) => ({ type: 'substitute-char', count }),
-      description: 'Substitute characters under the cursor',
+      description: 'Jump to a visible match with flash; substitute the character',
     },
   ],
   [
@@ -935,12 +935,15 @@ function resolveSurroundTarget(state: VimState, key: string): VimKeyResult {
 }
 
 /** Keys specific to Visual mode, after the prefix/count/register machinery has had its turn. */
-function reduceVisualKey(state: VimState, key: string): VimKeyResult {
+function reduceVisualKey(state: VimState, key: string, context: VimKeyContext): VimKeyResult {
   const enter = VISUAL_ENTER_KEYS.get(key)
   if (enter !== undefined) {
     return state.mode === enter
       ? emit(state, { type: 'visual-exit' }, 'normal')
       : emit(state, { type: 'visual-enter', mode: enter }, enter)
+  }
+  if (key === 's' && context.flashEnabled === true) {
+    return emit(state, { type: 'flash-jump', count: Math.max(1, effectiveCount(state)) })
   }
   if (key === 'o' || key === 'O') {
     return emit(state, { type: 'visual-swap', corner: key === 'o' }, state.mode)
@@ -1164,7 +1167,7 @@ export function reduceVimKey(
     if (multi !== null) return emit(state, multi)
   }
 
-  if (visual) return reduceVisualKey(state, key)
+  if (visual) return reduceVisualKey(state, key, context)
 
   if (key === '.') {
     if (state.pendingOperator !== null) return unsupported(state, key)
@@ -1214,6 +1217,16 @@ export function reduceVimKey(
         })
       }
     }
+    // Flash remote: `r` is free under an operator (`dr`, `yr`, `cr`, `>r`), while
+    // `s` stays with surround (`ds` / `ys` / `cs`).
+    if (key === 'r' && context.flashEnabled === true) {
+      return emit(state, {
+        type: 'flash-operator',
+        operator: state.pendingOperator,
+        count: effectiveCount(state),
+        operatorCount: state.operatorCount,
+      })
+    }
   }
 
   const operator = findVimOperatorByKey(key)
@@ -1244,6 +1257,10 @@ export function reduceVimKey(
   if (state.pendingOperator !== null) return unclaimedKey(state, key)
 
   if (key === 'r') return pendingResult({ ...state, pending: { kind: 'replace' } })
+
+  if (key === 's' && context.flashEnabled === true) {
+    return emit(state, { type: 'flash-jump', count: Math.max(1, effectiveCount(state)) })
+  }
 
   const command = SIMPLE_COMMANDS.get(key)
   if (command !== undefined) return emit(state, command.create(Math.max(1, effectiveCount(state))))

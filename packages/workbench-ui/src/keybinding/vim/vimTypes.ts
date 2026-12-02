@@ -132,6 +132,12 @@ export interface IVimSurfaceActions {
    */
   readonly isAwaitingCharArg?: () => boolean
   /**
+   * Editor surfaces only. True while one of Vim's own text inputs (the flash
+   * pattern box, the search box) owns the keyboard. The dispatcher yields before
+   * the leader / chord logic so spaces and every other key reach the input.
+   */
+  readonly isVimTextInputFocused?: () => boolean
+  /**
    * Editor surfaces only. Called before a mapped modifier chord (`Ctrl+O`) leaves
    * the core for the shared engine: returns the count typed so far (0 = none) and
    * clears the core's prefix, or undefined when the core must keep the stroke

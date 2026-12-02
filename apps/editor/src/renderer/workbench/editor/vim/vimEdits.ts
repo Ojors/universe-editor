@@ -21,6 +21,7 @@ import {
   type VimScreenOps,
 } from './vimMotions.js'
 import {
+  buildOperatorRange,
   getVimOperator,
   linewiseOperatorRange,
   lowerCase,
@@ -103,6 +104,14 @@ export interface VimEdits {
     count: number,
     register: string | null,
     args?: VimMotionArgs,
+  ): boolean
+  /** Operator over an explicit flash target (remote mode). */
+  runOperatorRange(
+    operator: VimOperator,
+    from: VimPosition,
+    to: VimPosition,
+    kind: 'inclusive' | 'linewise',
+    register: string | null,
   ): boolean
   /** The same operator resolved independently at every live caret, in one undo step. */
   runOperatorAtCursors(
@@ -456,6 +465,18 @@ export function createVimEdits(options: VimEditsOptions): VimEdits {
     if (model === null) return false
     const target = operatorTargetAt(model, getCursor(), operator, motion, count, args)
     return applyOperator(model, operator, target, register)
+  }
+
+  function runOperatorRange(
+    operator: VimOperator,
+    from: VimPosition,
+    to: VimPosition,
+    kind: 'inclusive' | 'linewise',
+    register: string | null,
+  ): boolean {
+    const model = editor.getModel()
+    if (model === null) return false
+    return applyOperator(model, operator, buildOperatorRange(model, from, { to, kind }), register)
   }
 
   function rangeKey(range: VimRange): string {
@@ -1478,6 +1499,7 @@ export function createVimEdits(options: VimEditsOptions): VimEdits {
 
   return {
     runOperator,
+    runOperatorRange,
     runOperatorAtCursors,
     runSelectionOperator,
     runOperatorTextObject,

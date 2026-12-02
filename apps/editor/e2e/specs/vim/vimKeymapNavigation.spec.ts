@@ -101,6 +101,8 @@ test.describe('@p1 vim keymap navigation', () => {
       await setText(page, 'foo bar foo\n')
       await page.evaluate(() => window.__E2E__!.setActiveEditorCursor(1, 1))
       await page.keyboard.press('*')
+      // Two visible hits are labelled a, s; s picks the second one.
+      await page.keyboard.press('s')
       await expect.poll(() => cursor(page)).toMatchObject({ lineNumber: 1, column: 9 })
     })
 
@@ -108,6 +110,7 @@ test.describe('@p1 vim keymap navigation', () => {
       await setText(page, 'foo fooBar foo\n')
       await page.evaluate(() => window.__E2E__!.setActiveEditorCursor(1, 1))
       await page.keyboard.press('*')
+      await page.keyboard.press('s')
       await expect.poll(() => cursor(page)).toMatchObject({ lineNumber: 1, column: 12 })
       await page.keyboard.press('n')
       await expect.poll(() => cursor(page)).toMatchObject({ lineNumber: 1, column: 1 })

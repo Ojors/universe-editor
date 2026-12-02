@@ -110,6 +110,7 @@ export function isWriteCommand(command: VimCommand): boolean {
   return (
     isRepeatableChange(command) ||
     (command.type === 'multi-cursor-operator' && command.operator !== 'y') ||
+    (command.type === 'flash-operator' && command.operator !== 'y') ||
     command.type === 'undo' ||
     command.type === 'redo' ||
     command.type === 'visual-block-insert'

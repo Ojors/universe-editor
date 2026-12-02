@@ -38,6 +38,9 @@ import type { IVimInputMethodService } from '../../../../shared/ipc/vimInputMeth
 import { affectsBridgedEditorOption } from '../monaco/editorOptionsFromConfig.js'
 import { dismissContentHover, isShowHoverCommand } from './vimEditorHover.js'
 import { createVimEdits, visualStartPosition } from './vimEdits.js'
+import { createFlashSession } from './flash/flashSession.js'
+import type { FlashConfig, FlashSessionSpec, FlashTarget } from './flash/flashTypes.js'
+import type { FlashEditorEntry } from './flash/flashHost.js'
 import { releaseInputMethod, requestInputMethod } from './vimInputMethod.js'
 import { consumeEvent, isImeKeyEvent, toVimKeyInput } from './vimKeyUtils.js'
 import {
@@ -101,6 +104,16 @@ import { createVimViewport } from './vimViewport.js'
 /** Normal-mode Escape with nothing to cancel hands focus to the editor tab strip. */
 const FOCUS_EDITOR_TABS_COMMAND = 'workbench.action.focusEditorTabs'
 
+/** Flash options are read live; changing any of them abandons the labels in flight. */
+const FLASH_CONFIG_KEYS = [
+  'vim.flash.enabled',
+  'vim.flash.find.enabled',
+  'vim.flash.search.enabled',
+  'vim.flash.crossSplit',
+  'vim.flash.labelChars',
+  'vim.flash.maxTargets',
+] as const
+
 const DEFAULT_CURSOR_STYLE = 'line'
 
 type CursorStyle = NonNullable<monaco.editor.IEditorOptions['cursorStyle']>
@@ -115,6 +128,8 @@ export interface IVimEditorController extends IDisposable {
   handleKeyDown(event: KeyboardEvent): boolean
   /** The next key is consumed as the argument of `f`/`t`/`r`/`"`/`i`/`a` (a leader key must not steal it). */
   isAwaitingCharArg(): boolean
+  /** A Vim-owned text input (flash prompt, search box) holds the keyboard. */
+  isTextInputFocused(): boolean
   /** Count typed before a workbench chord the engine takes over; undefined keeps the stroke in the core. */
   takeCount(): number | undefined
   /** Which-key candidates for the core's pending prefix; undefined while Insert or idle. */
@@ -124,6 +139,13 @@ export interface IVimEditorController extends IDisposable {
 export interface VimClipboard {
   readText(): Promise<string>
   writeText(text: string): Promise<void>
+}
+
+export interface VimFlashOptions {
+  /** Mounted editors, in registration order; the source editor is added by the controller. */
+  readonly getEditors: () => readonly FlashEditorEntry[]
+  /** Focus a picked editor (and its group) before moving the cursor. */
+  readonly focusEditor?: (editor: VimEditor, groupId?: number) => void
 }
 
 export interface IVimEditorControllerOptions {
@@ -153,6 +175,8 @@ export interface IVimEditorControllerOptions {
   readonly getLineHeight?: () => number
   /** The system clipboard behind `"+` / `"*` and `vim.useSystemClipboard`; defaults to the host clipboard. */
   readonly clipboard?: VimClipboard
+  /** Flash label jumping; absent in surfaces that must keep `s` as substitute-char. */
+  readonly flash?: VimFlashOptions
   /** The typed-so-far sequence (`2d`, `"a`, `g`) changed; `''` means nothing is pending. */
   readonly onPendingKeysChange?: (keys: string) => void
   /** A printable key was swallowed because Vim has no command for it. */
@@ -249,6 +273,7 @@ export function createVimEditorController(
     executeCommand: runPlatformCommand,
     getLineHeight,
     clipboard = defaultClipboard,
+    flash: flashOptions,
     onPendingKeysChange,
     onUnsupportedKey,
     onSubModeChange,
@@ -331,6 +356,22 @@ export function createVimEditorController(
     return vimModeService.getMode(currentSurfaceKey, defaultMode) === 'insert' ? 'insert' : 'normal'
   }
 
+  function readFlashConfig(): FlashConfig {
+    return {
+      enabled:
+        flashOptions !== undefined && configService.get<boolean>('vim.flash.enabled') !== false,
+      findEnabled: configService.get<boolean>('vim.flash.find.enabled') !== false,
+      searchEnabled: configService.get<boolean>('vim.flash.search.enabled') !== false,
+      crossSplit: configService.get<boolean>('vim.flash.crossSplit') !== false,
+      labelChars: configService.get<string>('vim.flash.labelChars') ?? 'asdfghjkl',
+      maxTargets: configService.get<number>('vim.flash.maxTargets') ?? 300,
+    }
+  }
+
+  function flashEnabled(): boolean {
+    return readFlashConfig().enabled
+  }
+
   /** Vim is on for this editor: globally enabled and the editor surface not switched off. */
   function active(): boolean {
     return enabled && surfaceEnabled
@@ -384,6 +425,7 @@ export function createVimEditorController(
 
   function getPendingHint(): IVimPendingHint | undefined {
     if (disposed || !active() || state.mode === 'insert') return undefined
+    if (flash.active) return undefined
     return computeVimPendingHint(state, prefixTables)
   }
 
@@ -585,6 +627,12 @@ export function createVimEditorController(
     closedFoldAt: viewport.closedFoldAt,
     createScreenOps: viewport.createScreenOps,
   })
+  const flash = createFlashSession({
+    source: editor,
+    getEditors: () => flashOptions?.getEditors() ?? [],
+    config: readFlashConfig,
+    onPick: handleFlashPick,
+  })
   const search = createVimSearchController({
     editor,
     configService,
@@ -592,6 +640,33 @@ export function createVimEditorController(
     isEnabled: active,
     getCursor,
     moveCursor,
+    ...(flashOptions === undefined
+      ? {}
+      : {
+          flash: {
+            start: (origin, direction, count) => {
+              flash.start({
+                mode: 'search',
+                origin,
+                count,
+                search: {
+                  pattern: '',
+                  caseSensitive: true,
+                  wholeWord: false,
+                  direction,
+                },
+                ...(visual === null ? {} : { visual: true }),
+              })
+            },
+            update: (pattern, caseSensitive, wholeWord) => {
+              flash.updateSearch(pattern, caseSensitive, wholeWord)
+            },
+            enterLabelStage: () => flash.enterLabelStage(),
+            isLabelStage: () => flash.active && flash.mode === 'search' && flash.stage === 'label',
+            handleLabelKey: (event) => flash.handleLabelKey(event),
+            cancel: () => flash.cancel(),
+          },
+        }),
   })
 
   // ── `.` repeat ─────────────────────────────────────────────────────────────
@@ -730,13 +805,148 @@ export function createVimEditorController(
     if (count > 0) setLastVimChange({ ...last, command }, lastReplay)
   }
 
+  // ── flash ──────────────────────────────────────────────────────────────────
+
+  function handleFlashPick(
+    target: FlashTarget,
+    targetEditor: VimEditor,
+    picked: FlashSessionSpec,
+  ): void {
+    // The target split may have been closed or swapped to another file while the
+    // labels were up; never move a dead editor (or an unrelated buffer).
+    if (targetEditor.getModel() === null || !targetEditor.getContainerDomNode().isConnected) return
+    const landing = { line: target.line, column: target.landingColumn }
+    const focusTarget = (): void => {
+      const entry = flashOptions?.getEditors().find((item) => item.editor === targetEditor)
+      if (flashOptions?.focusEditor !== undefined) {
+        flashOptions.focusEditor(targetEditor, entry?.groupId)
+      } else {
+        targetEditor.focus()
+      }
+    }
+    if (picked.mode === 'search' && picked.search !== undefined) {
+      const local = targetEditor === editor
+      search.acceptFlashPick(
+        {
+          pattern: picked.search.pattern,
+          caseSensitive: picked.search.caseSensitive,
+          wholeWord: picked.search.wholeWord,
+          direction: picked.search.direction,
+        },
+        local ? landing : undefined,
+      )
+      if (!local) {
+        focusTarget()
+        targetEditor.setPosition(toMonaco(landing), 'vim')
+        targetEditor.revealPositionInCenterIfOutsideViewport(toMonaco(landing))
+      }
+      return
+    }
+    focusTarget()
+    if (picked.mode === 'remote') {
+      const operator = picked.operator ?? 'd'
+      const to = { line: target.line, column: target.column + target.length - 1 }
+      const linewise = operator === '>' || operator === '<'
+      if (
+        !edits.runOperatorRange(
+          operator,
+          picked.origin,
+          to,
+          linewise ? 'linewise' : 'inclusive',
+          picked.register ?? null,
+        )
+      ) {
+        commandFailed = true
+      }
+      return
+    }
+    if (picked.mode === 'word' && picked.search !== undefined) {
+      const local = targetEditor === editor
+      search.acceptFlashPick(
+        {
+          pattern: picked.search.pattern,
+          caseSensitive: picked.search.caseSensitive,
+          wholeWord: true,
+          direction: picked.search.direction,
+        },
+        local ? landing : undefined,
+      )
+      if (!local) {
+        focusTarget()
+        targetEditor.setPosition(toMonaco(landing), 'vim')
+        targetEditor.revealPositionInCenterIfOutsideViewport(toMonaco(landing))
+      }
+      return
+    }
+    if (targetEditor !== editor) {
+      targetEditor.setPosition(toMonaco(landing), 'vim')
+      targetEditor.revealPositionInCenterIfOutsideViewport(toMonaco(landing))
+      return
+    }
+    if (picked.mode === 'find' && picked.find !== undefined) {
+      recordFind(picked.find.motion, picked.find.char)
+    }
+    moveCursor(landing)
+  }
+
   // ── commands ───────────────────────────────────────────────────────────────
+
+  const FIND_MOTIONS: ReadonlySet<VimMotion> = new Set(['f', 'F', 't', 'T'])
+
+  /** `f/F/t/T` with several visible hits become a label pick; everything else keeps the motion. */
+  function maybeStartFindFlash(command: {
+    readonly motion: VimMotion
+    readonly count: number
+    readonly char?: string
+  }): boolean {
+    const config = readFlashConfig()
+    if (!config.enabled || !config.findEnabled) return false
+    // No typed count is 0; only `3fa` opts out of labels.
+    if (command.count > 1 || command.char === undefined) return false
+    if (!FIND_MOTIONS.has(command.motion)) return false
+    if (readMultiCursorKind() !== 'none') return false
+    const started = flash.start({
+      mode: 'find',
+      origin: getCursor(),
+      count: Math.max(1, command.count),
+      find: { motion: command.motion as 'f' | 'F' | 't' | 'T', char: command.char },
+      ...(visual === null ? {} : { visual: true }),
+    })
+    // Recorded even if the user cancels: `;` repeats the `f` they just typed.
+    if (started) recordFind(command.motion, command.char)
+    return started
+  }
+
+  /** `* / #` with several visible hits become a label pick; otherwise the search controller runs. */
+  function maybeStartWordFlash(direction: 'forward' | 'backward', count: number): boolean {
+    const config = readFlashConfig()
+    if (!config.enabled || !config.searchEnabled) return false
+    if (flashOptions === undefined || readMultiCursorKind() !== 'none') return false
+    const word = search.prepareWordFlash()
+    if (word === null) return false
+    const spec = {
+      pattern: word.pattern,
+      caseSensitive: word.caseSensitive,
+      wholeWord: true,
+      direction,
+    }
+    const started = flash.start({
+      mode: 'word',
+      origin: word.origin,
+      count,
+      search: spec,
+    })
+    // `n` / `N` must repeat the word search even if the label session is cancelled.
+    if (started) search.rememberSearch(spec)
+    return started
+  }
 
   /** Handlers fetch the model themselves so a model-less editor is a no-op, not a crash. */
   const COMMAND_HANDLERS: CommandHandlers = {
     motion(command) {
       const model = editor.getModel()
       if (model === null) return
+      if (maybeStartFindFlash(command)) return
       recordFind(command.motion, command.char)
       const baseArgs = motionArgs(command.char)
       if (readMultiCursorKind() !== 'none') {
@@ -884,7 +1094,39 @@ export function createVimEditorController(
     'repeat-change': (command) => repeatChange(command.count),
     'search-open': (command) => search.open(command.direction, command.count),
     'search-repeat': (command) => search.repeat(command.reverse, command.count),
-    'search-word': (command) => search.searchWord(command.direction, command.count),
+    'search-word': (command) => {
+      if (!maybeStartWordFlash(command.direction, command.count)) {
+        search.searchWord(command.direction, command.count)
+      }
+    },
+    'flash-jump'(command, { register }) {
+      if (
+        !flash.start({
+          mode: 'jump',
+          origin: getCursor(),
+          count: command.count,
+          ...(visual === null ? {} : { visual: true }),
+        })
+      ) {
+        // Flash unavailable (disabled mid-session): Normal `s` still substitutes.
+        if (visual === null && !edits.substituteChar(command.count, register)) {
+          commandFailed = true
+        }
+      }
+    },
+    'flash-operator'(command, { register }) {
+      if (
+        !flash.start({
+          mode: 'remote',
+          origin: getCursor(),
+          count: command.count,
+          operator: command.operator,
+          register,
+        })
+      ) {
+        commandFailed = true
+      }
+    },
     'search-highlight-clear'() {
       // Check the hover before clearHighlights(): that call mutates suppression
       // state and cancels timers even when it returns false.
@@ -1131,6 +1373,10 @@ export function createVimEditorController(
         return 'z'
       case 'fold-goto':
         return '[z/]z'
+      case 'flash-jump':
+        return 's'
+      case 'flash-operator':
+        return `${command.operator}r`
       case 'operator':
         return kind === 'carets' &&
           (command.operator === 'd' || command.operator === 'c' || command.operator === 'y')
@@ -1246,6 +1492,11 @@ export function createVimEditorController(
       if (insertRecording !== null) insertRecording.opaque = true
       return false
     }
+    // A find/word flash session owns the next keys while the editor keeps text focus.
+    if (active() && flash.capturesKeys() && flash.handleDirectKey(event)) {
+      reportPending()
+      return true
+    }
     if (state.mode === 'insert' && readOnly()) {
       insertRecording = null
       state = { ...state, mode: 'normal' }
@@ -1257,6 +1508,7 @@ export function createVimEditorController(
     const result = reduceVimKey(state, toVimKeyInput(event), prefixTables, {
       multiCursor: readMultiCursorKind(),
       selectionCount: selections.length,
+      flashEnabled: flashEnabled(),
     })
     // An unhandled key still resets a half-typed prefix (`d` then Ctrl+Z).
     state = result.state
@@ -1305,6 +1557,7 @@ export function createVimEditorController(
     }
     resetTransient()
     search.onDisabled()
+    flash.cancel()
     reportPending()
   }
 
@@ -1315,6 +1568,8 @@ export function createVimEditorController(
     }),
     editor.onDidBlurEditorText(() => {
       textFocused = false
+      // The prompt owns text focus in jump/remote; a direct session must not survive the editor losing it.
+      if (flash.capturesKeys()) flash.cancel()
       // Keep the mode so returning focus resumes it; only the in-flight prefix
       // belongs to the focus that was lost.
       state = idle(state)
@@ -1325,12 +1580,19 @@ export function createVimEditorController(
       currentSurfaceKey = resolveSurfaceKey()
       state = { ...INITIAL_VIM_STATE, mode: readStoredMode() }
       resetTransient()
+      flash.cancel()
       search.onModelChange()
       syncContextKeys()
       reportPending()
     }),
     editor.onDidChangeModelContent(() => {
       contentVersion++
+      // Labels point into text that may have just changed: frozen targets are
+      // stale, while a pattern-stage preview can simply be recollected.
+      if (flash.mode === 'search') {
+        if (flash.stage === 'label') flash.cancel()
+        else flash.refresh()
+      } else if (flash.active) flash.cancel()
       search.onContentChange()
     }),
     configService.onDidChangeConfiguration((event) => {
@@ -1365,6 +1627,7 @@ export function createVimEditorController(
         reevaluate = true
       }
       if (reevaluate) syncContextKeys()
+      if (FLASH_CONFIG_KEYS.some((key) => event.affectsConfiguration(key))) flash.cancel()
       // The editor option bridge re-applies `editor.cursorStyle` with any bridged
       // option; take the block cursor back once it has finished.
       if (
@@ -1386,7 +1649,9 @@ export function createVimEditorController(
     isEnabled: active,
     hasTextFocus: () => textFocused,
     handleKeyDown,
-    isAwaitingCharArg: () => active() && textFocused && isAwaitingCharArg(state),
+    isAwaitingCharArg: () =>
+      active() && textFocused && (isAwaitingCharArg(state) || flash.capturesKeys()),
+    isTextInputFocused: () => active() && (flash.inputFocused() || search.isInputFocused()),
     takeCount,
     getPendingHint,
     dispose: () => {
@@ -1395,6 +1660,7 @@ export function createVimEditorController(
       pasteGeneration++
       for (const disposable of disposables) disposable.dispose()
       disposables.length = 0
+      flash.dispose()
       search.dispose()
       if (cursorStyleApplied === 'block') {
         // The editor may already be disposed (DiffEditor tears the pair down first).

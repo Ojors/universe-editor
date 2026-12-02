@@ -1,0 +1,79 @@
+.vim-flash-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 60;
+}
+
+.vim-flash-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 16px;
+  padding: 0 3px;
+  border: 1px solid var(--vscode-focusBorder, #007fd4);
+  border-radius: 3px;
+  background: var(--vscode-editorWidget-background, #252526);
+  color: var(--vscode-editorWidget-foreground, #cccccc);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  font-family: monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.vim-flash-label-prefix {
+  border-radius: 2px;
+  background: var(--vscode-editor-findMatchBackground, #f5c542);
+  color: var(--vscode-editor-findMatchForeground, #000000);
+  padding: 0 1px;
+}
+
+.vim-flash-match {
+  border-radius: 2px;
+  background: var(--vscode-editor-findMatchHighlightBackground, rgb(234 92 0 / 33%));
+}
+
+.vim-flash-prompt {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(640px, 80%);
+  padding: 4px 8px;
+  transform: translateX(-50%);
+  border: 1px solid var(--vscode-widget-border, #454545);
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background, #252526);
+  color: var(--vscode-editorWidget-foreground, #cccccc);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 35%);
+  font-family: monospace;
+  font-size: 12px;
+}
+
+.vim-flash-prefix {
+  color: var(--vscode-descriptionForeground, #9d9d9d);
+  font-weight: 600;
+}
+
+.vim-flash-input {
+  min-width: 160px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.vim-flash-hint {
+  color: var(--vscode-descriptionForeground, #9d9d9d);
+  white-space: nowrap;
+}
+

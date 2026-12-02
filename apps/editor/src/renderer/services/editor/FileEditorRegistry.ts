@@ -62,6 +62,25 @@ class FileEditorRegistryImpl {
     return list[list.length - 1]?.editor
   }
 
+  /** Every live editor mount, in registration order; flash labels use this for cross-split picks. */
+  entries(): readonly {
+    readonly input: EditorInput
+    readonly editor: monaco.editor.IStandaloneCodeEditor
+    readonly groupId: number | undefined
+  }[] {
+    const result: {
+      input: EditorInput
+      editor: monaco.editor.IStandaloneCodeEditor
+      groupId: number | undefined
+    }[] = []
+    for (const [input, list] of this._map) {
+      for (const registration of list) {
+        result.push({ input, editor: registration.editor, groupId: registration.groupId })
+      }
+    }
+    return result
+  }
+
   _resetForTests(): void {
     this._map.clear()
   }

@@ -18,6 +18,12 @@ const EDITOR_CORE_ONLY_KEYS = [
   'vim.useSystemClipboard',
   'vim.deleteCharToBlackHole',
   'vim.prompt.defaultMode',
+  'vim.flash.enabled',
+  'vim.flash.find.enabled',
+  'vim.flash.search.enabled',
+  'vim.flash.crossSplit',
+  'vim.flash.labelChars',
+  'vim.flash.maxTargets',
 ]
 
 describe('vim.* configuration keys', () => {

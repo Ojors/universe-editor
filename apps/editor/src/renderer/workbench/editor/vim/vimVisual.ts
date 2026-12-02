@@ -88,7 +88,7 @@ export const VISUAL_ACTION_KEYS: ReadonlyMap<string, VimVisualActionDef> = new M
   ['y', { action: 'yank', description: 'Yank the selection' }],
   ['Y', { action: 'yank', linewise: true, description: 'Yank the selected lines' }],
   ['c', { action: 'change', description: 'Change the selection' }],
-  ['s', { action: 'change', description: 'Change the selection' }],
+  ['s', { action: 'change', description: 'Change the selection (flash jump when enabled)' }],
   [
     'C',
     {

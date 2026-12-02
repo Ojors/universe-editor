@@ -483,6 +483,16 @@ export const ZH_CN_MESSAGES: MessageMap = {
   'vim.keyHelp.Delete_to_the_end_of_the_line': '删除到行尾',
   'vim.keyHelp.Yank_the_line_same_as_yy': '复制整行（同 yy）',
   'vim.keyHelp.Substitute_characters_under_the_cursor': '替换光标处的字符',
+  'vim.keyHelp.Jump_to_a_visible_match_with_flash_substitute_the_character':
+    '用 flash 跳到可见匹配；替换字符用 cl',
+  'vim.keyHelp.Substitute_the_character_under_the_cursor': '替换光标处的字符（s 用于 flash 跳转）',
+  'vim.keyHelp.Flash_apply_the_operator_from_the_cursor_to_a_picked_match':
+    'flash：从光标处对选中的匹配应用操作符',
+  'vim.keyHelp.Flash_label_every_visible_match_in_the_search_box':
+    'flash：在搜索框中为所有可见匹配打标签',
+  'vim.keyHelp.Flash_pick_a_visible_match_and_extend_the_selection':
+    'flash：选择可见匹配并扩展选区',
+  'vim.keyHelp.Change_the_selection_flash_jump_when_enabled': '修改选区（开启 flash 时为标签跳转）',
   'vim.keyHelp.Change_whole_lines': '修改整行',
   'vim.keyHelp.Delete_the_character_under_the_cursor': '删除光标处的字符',
   'vim.keyHelp.Delete_the_character_before_the_cursor': '删除光标前的字符',
@@ -1567,6 +1577,22 @@ export const ZH_CN_MESSAGES: MessageMap = {
     '编辑器 Vim 的无名寄存器与系统剪贴板同步：y/d/c 写入剪贴板，p/P 从剪贴板粘贴。',
   'settings.vim.deleteCharToBlackHole.description':
     '未显式选择寄存器时，Normal 模式的 `x` / `X`（以及 `Delete`）删除的内容写入黑洞寄存器，不再覆盖无名寄存器、编号寄存器和小删除寄存器；显式指定的寄存器（如 `"a`、`"+`）仍然生效。',
+  'settings.vim.flash.enabled.description':
+    '启用 flash 式标签跳转。Normal/Visual 模式按 `s` 输入搜索串后，在可视区命中上叠加标签，输入标签即可跳转；operator-pending 下的 `r` 以标签目标作为 operator 范围。替换字符改用 `cl`。关闭后恢复原有 `s` 行为并停用全部 flash 功能。',
+  'settings.vim.flash.find.enabled.description':
+    '`f`、`F`、`t`、`T` 在可视区内有多处命中时给所有命中打标签，而不是直接跳到最近一处。单命中、带计数或多光标场景保持原行为。',
+  'settings.vim.flash.search.enabled.description':
+    '为 `/`、`?`、`*`、`#` 的匹配显示 flash 标签。搜索框中按 Tab 进入标签选择；`*` / `#` 在多命中时直接显示标签。',
+  'settings.vim.flash.crossSplit.description':
+    '允许 Normal `s` 与搜索标签定位到其他分屏中的可见编辑器，选中标签后会切换到对应分屏。Visual 模式与 operator 范围仍限制在源编辑器内。',
+  'settings.vim.flash.labelChars.description':
+    '生成 flash 标签使用的字符集。重复字符与空白会被忽略；可用字符少于两个时回退到主行字符集。',
+  'settings.vim.flash.maxTargets.description':
+    '单次 flash 会话的目标数上限。可视区命中超过上限时优先保留离光标最近的目标。',
+  'vim.flash.ariaLabel': 'flash 搜索模式',
+  'vim.flash.hint.pattern': '输入模式 · Tab：显示标签 · Enter：第一个 · Esc：取消',
+  'vim.flash.hint.label': '输入标签 · Backspace：返回 · Esc：取消',
+  'vim.flash.hint.noMatches': '没有匹配',
   'settings.vim.multiCursor.ctrlD.description':
     '编辑器 Normal 模式下 Ctrl+D 的行为。scroll 保持 Vim 的半页下滚；addNext 改为选中下一个匹配（`gb` 始终执行此操作）。`vim.keymap` 中带 surfaces: ["editor"] 的 `ctrl+d` 映射优先于两者。',
   'settings.vim.multiCursor.ctrlD.scroll': '半页下滚',

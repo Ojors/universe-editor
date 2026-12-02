@@ -406,6 +406,13 @@ export function createTextEditor(initial: string[], doc: Document = document, wr
     revealPositionInCenterIfOutsideViewport: vi.fn(),
     getTopForLineNumber: (line: number) => firstRowTop(line),
     getBottomForLineNumber: (line: number) => firstRowTop(line) + rowsOf(line) * 20,
+    getScrolledVisiblePosition: ({ lineNumber, column }) => ({
+      top: firstRowTop(validLine(lineNumber)),
+      left: Math.max(0, column - 1) * 8,
+      height: 20,
+    }),
+    onDidScrollChange: () => ({ dispose: () => undefined }),
+    onDidLayoutChange: () => ({ dispose: () => undefined }),
     ...(wraps ? { getTopForPosition: topForPosition } : {}),
     setScrollTop: vi.fn(),
     getLayoutInfo: () => ({ height: 400, ...(wraps ? { wrappingColumn: wrapWidth } : {}) }),

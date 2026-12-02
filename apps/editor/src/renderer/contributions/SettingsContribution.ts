@@ -402,6 +402,56 @@ export class SettingsContribution extends Disposable implements IWorkbenchContri
               'Send Normal-mode `x` / `X` (and `Delete`) to the black-hole register when no register is chosen, so they no longer overwrite the unnamed, numbered or small-delete registers. An explicit register such as `"a`, `"+` or `"_` still applies.',
             ),
           },
+          'vim.flash.enabled': {
+            type: 'boolean',
+            default: true,
+            description: localize(
+              'settings.vim.flash.enabled.description',
+              'Enable flash-style label jumping. Normal and Visual `s` search for a pattern and overlay labels on visible matches; operator-pending `r` uses a label target as the operator range. `cl` performs the old `s` (substitute character). Turn this off to restore the previous `s` behaviour and disable all flash features.',
+            ),
+          },
+          'vim.flash.find.enabled': {
+            type: 'boolean',
+            default: true,
+            description: localize(
+              'settings.vim.flash.find.enabled.description',
+              'When `f`, `F`, `t` or `T` has more than one visible match, label every match instead of jumping to the nearest one. A single match, a count, or a multi-cursor session keeps the original behaviour.',
+            ),
+          },
+          'vim.flash.search.enabled': {
+            type: 'boolean',
+            default: true,
+            description: localize(
+              'settings.vim.flash.search.enabled.description',
+              'Show flash labels for `/`, `?`, `*` and `#` matches. In the search box, press Tab to start label selection; `*` / `#` label multiple visible matches directly.',
+            ),
+          },
+          'vim.flash.crossSplit': {
+            type: 'boolean',
+            default: true,
+            description: localize(
+              'settings.vim.flash.crossSplit.description',
+              'Let Normal `s` and search labels target visible editors in other split groups; picking a label focuses that group. Visual mode and operator ranges stay in the source editor.',
+            ),
+          },
+          'vim.flash.labelChars': {
+            type: 'string',
+            default: 'asdfghjkl',
+            description: localize(
+              'settings.vim.flash.labelChars.description',
+              'Characters used to build flash labels. Duplicates and whitespace are ignored; fewer than two usable characters fall back to the home row.',
+            ),
+          },
+          'vim.flash.maxTargets': {
+            type: 'number',
+            default: 300,
+            minimum: 1,
+            maximum: 2000,
+            description: localize(
+              'settings.vim.flash.maxTargets.description',
+              'Maximum number of flash targets per session. When a viewport has more matches, the ones nearest the cursor are kept.',
+            ),
+          },
           'vim.multiCursor.ctrlD': {
             type: 'string',
             default: 'scroll',

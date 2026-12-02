@@ -1314,3 +1314,61 @@ describe('surround', () => {
     expect(isAwaitingCharArg(INITIAL_VIM_STATE)).toBe(false)
   })
 })
+
+describe('flash keys', () => {
+  const flash = { multiCursor: 'none' as const, selectionCount: 1, flashEnabled: true }
+  const plain = { multiCursor: 'none' as const, selectionCount: 1 }
+  function pressWithContext(
+    state: VimState,
+    key: string,
+    context: { multiCursor: 'none'; selectionCount: number; flashEnabled?: boolean },
+  ) {
+    return reduceVimKey(
+      state,
+      { key, ctrl: false, alt: false, meta: false, shift: false },
+      PREFIX_TABLES,
+      context,
+    )
+  }
+
+  it('routes Normal s to flash and keeps substitute when flash is off', () => {
+    expect(pressWithContext(INITIAL_VIM_STATE, 's', flash).command).toEqual({
+      type: 'flash-jump',
+      count: 1,
+    })
+    expect(pressWithContext(INITIAL_VIM_STATE, 's', plain).command).toEqual({
+      type: 'substitute-char',
+      count: 1,
+    })
+  })
+
+  it('routes operator-pending r to a remote flash operator', () => {
+    const waiting = pressWithContext(INITIAL_VIM_STATE, 'd', flash).state
+    expect(pressWithContext(waiting, 'r', flash).command).toEqual({
+      type: 'flash-operator',
+      operator: 'd',
+      count: 0,
+      operatorCount: 0,
+    })
+  })
+
+  it('keeps surround keys off the flash r path', () => {
+    const waiting = pressWithContext(INITIAL_VIM_STATE, 'd', flash).state
+    expect(pressWithContext(waiting, 's', flash).state.pending).toEqual({
+      kind: 'surround-delimiter',
+      action: 'delete',
+    })
+  })
+
+  it('routes Visual s to flash and falls back to change without it', () => {
+    const visual = pressWithContext(INITIAL_VIM_STATE, 'v', flash).state
+    expect(pressWithContext(visual, 's', flash).command).toEqual({
+      type: 'flash-jump',
+      count: 1,
+    })
+    expect(pressWithContext(visual, 's', plain).command).toMatchObject({
+      type: 'visual-action',
+      action: 'change',
+    })
+  })
+})

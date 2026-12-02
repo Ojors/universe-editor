@@ -313,6 +313,11 @@ export class VimDispatcher {
     const kind = surface.kind
     if (!vim.isSurfaceEnabled(kind)) return false
 
+    // The flash prompt and the Vim search box live inside the editor DOM but
+    // must type like any other input: yield before the leader/keymap logic, or
+    // a space in the pattern would start a leader sequence.
+    if (surface.actions.isVimTextInputFocused?.() === true) return false
+
     // An open prompt popover (slash / mention / context / history) owns
     // Up/Down/Tab/Enter/Escape through the globally registered suggestion
     // commands. Yielding here — before Insert and before the editor core —

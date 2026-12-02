@@ -349,6 +349,20 @@ export function FileEditor({ input }: { input: IEditorInput }) {
       executeCommand: (id, args) => commandService.executeCommand(id, args),
       getLineHeight: () => ed.getOption(MonacoLoader.get().editor.EditorOption.lineHeight),
       isReadOnly: () => ed.getOption(MonacoLoader.get().editor.EditorOption.readOnly) === true,
+      flash: {
+        getEditors: () =>
+          FileEditorRegistry.entries().map((entry) => ({
+            editor: entry.editor,
+            ...(entry.groupId === undefined ? {} : { groupId: entry.groupId }),
+          })),
+        focusEditor: (target, groupId) => {
+          if (groupId !== undefined) groupsService.activateGroup(groupId)
+          focusStandaloneEditor(
+            target as unknown as monaco.editor.IStandaloneCodeEditor,
+            contextKeyService,
+          )
+        },
+      },
     })
     editorRef.current = ed
     return () => {

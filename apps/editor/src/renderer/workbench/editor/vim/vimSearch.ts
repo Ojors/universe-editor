@@ -180,12 +180,12 @@ export function resolveVimSearchPattern(
   return { text, caseSensitive, caseMode: defaultMode, caseSource, marker }
 }
 
-interface LineMatch {
+export interface LineMatch {
   readonly index: number
   readonly length: number
 }
 
-interface VimLineMatcher {
+export interface VimLineMatcher {
   next(text: string, fromIndex: number): LineMatch | null
 }
 
@@ -204,6 +204,33 @@ export function isVimKeywordChar(char: string | undefined): boolean {
   return char !== undefined && VIM_KEYWORD_CHAR.test(char)
 }
 
+/** The keyword under (or after) the cursor, with its 0-based span in the line. */
+export interface VimWordAtCursor {
+  readonly word: string
+  readonly start: number
+  readonly end: number
+}
+
+/**
+ * `*` / `#` and the flash word jump both use this: walk forward to the next
+ * keyword character, then take the whole keyword run.
+ */
+export function findVimWordAtCursor(
+  source: VimSearchSource,
+  from: VimPosition,
+): VimWordAtCursor | null {
+  const line = source.getLineContent(from.line)
+  let start = Math.max(0, from.column - 1)
+  if (!isVimKeywordChar(line[start])) {
+    while (start < line.length && !isVimKeywordChar(line[start])) start++
+  }
+  if (start >= line.length) return null
+  let end = start
+  while (end < line.length && isVimKeywordChar(line[end])) end++
+  const word = line.slice(start, end)
+  return word.length === 0 ? null : { word, start, end }
+}
+
 function isWholeWordAt(text: string, index: number, length: number): boolean {
   return !isVimKeywordChar(text[index - 1]) && !isVimKeywordChar(text[index + length])
 }
@@ -214,7 +241,7 @@ function isWholeWordAt(text: string, index: number, length: number): boolean {
  * not change indices), while lowercasing can change a string's length (`İ`),
  * which would corrupt Monaco columns.
  */
-function createLineMatcher(
+export function createLineMatcher(
   query: string,
   caseSensitive: boolean,
   wholeWord = false,
