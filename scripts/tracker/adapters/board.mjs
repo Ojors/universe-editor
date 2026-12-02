@@ -424,6 +424,7 @@ export function createBoardAdapter(config) {
         id: String(comment._id ?? ''),
         author: userRef(comment.createdBy, users),
         body: stripTrackerMarkers(comment.content),
+        images: (comment.images ?? []).map((path) => joinUrl(config.baseUrl, path)),
         createdAt: isoDate(comment.createdAt),
       }))
 
@@ -443,6 +444,7 @@ export function createBoardAdapter(config) {
       body: typeof post.content === 'string' ? post.content : '',
       author: userRef(post.createdBy, users),
       assignees,
+      images: (post.images ?? []).map((path) => joinUrl(config.baseUrl, path)),
       attachments: (post.attachments ?? []).map((attachment) => {
         const item = {
           name: String(attachment.name ?? ''),

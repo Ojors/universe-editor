@@ -35,12 +35,14 @@ function seedRequirements() {
       body: '## Body\n\nWidget spec',
       author: { id: 'u1', name: 'alice' },
       assignees: [{ id: 'u2', name: 'bob', role: 'owner' }],
+      images: ['https://tracker.example.com/files/pic.png'],
       attachments: [{ name: 'spec.md', url: 'https://tracker.example.com/files/spec.md' }],
       comments: [
         {
           id: 'c1',
           author: { id: 'u1', name: 'alice' },
           body: 'first comment',
+          images: ['https://tracker.example.com/files/comment.png'],
           createdAt: '2026-01-02T01:00:00.000Z',
         },
       ],

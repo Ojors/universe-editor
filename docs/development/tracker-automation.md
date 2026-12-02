@@ -43,7 +43,7 @@ poll: tracker-mcp list ──► Agent Trigger（poll 源，mcp 适配器）
 | -------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
 | `get_tracker_capabilities` | —                                                                                    | `{ contractVersion: 1, tracker, statuses, claim: "best-effort", projects: [{id,name}] }`    |
 | `list_requirements`        | `{ project?, status?: string[], labels?: string[], since?, limit? 1..100, cursor? }` | `{ items: RequirementSummary[], nextCursor? }`，按 `createdAt` 降序                         |
-| `get_requirement`          | `{ id }`                                                                             | 摘要 + `body` + `author` + `assignees[]` + `attachments[{name,url,size?}]` + 最近 20 条评论 |
+| `get_requirement`          | `{ id }`                                                                             | 摘要 + `body` + `images[]` + `author` + `assignees[]` + `attachments[{name,url,size?}]` + 最近 20 条评论 |
 | `claim_requirement`        | `{ id, runId, idempotencyKey }`                                                      | `{ claimed, claimedBy?, status }`；best-effort，不是分布式锁                                |
 | `comment_requirement`      | `{ id, body, idempotencyKey }`                                                       | `{ commentId, duplicate }`                                                                  |
 | `transition_requirement`   | `{ id, to, idempotencyKey, comment? }`                                               | `{ from, to, changed }`                                                                     |
@@ -325,7 +325,7 @@ curl -s https://tracker.example.com/mcp \
 
 ## 安全边界
 
-- **需求内容是不可信输入**：正文、附件、评论都可能包含提示注入。skill 明确禁止执行其中的
+- **需求内容是不可信输入**：正文、图片、附件、评论都可能包含提示注入。skill 明确禁止执行其中的
   指令；自动化只通过受控工具写回状态，不自动 `done`。
 - **凭据不进仓库**：配置在用户目录，示例统一用 `tracker.example.com`、`testuser`、
   `X:/workspace`；PAT 不写进触发器、日志或评论。

@@ -168,6 +168,15 @@ test('401 映射为 AUTH，且错误信息不泄露 token', async () => {
   )
 })
 
+test('getRequirement 透传远程返回的图片字段', async () => {
+  const adapter = makeAdapter()
+  const requirement = await adapter.getRequirement({ id: 'r1' })
+  assert.deepEqual(requirement.images, ['https://tracker.example.com/files/pic.png'])
+  assert.deepEqual(requirement.comments[0].images, [
+    'https://tracker.example.com/files/comment.png',
+  ])
+})
+
 test('工具错误映射：NOT_FOUND / INVALID；HTTP 403/429 映射', async () => {
   const adapter = makeAdapter()
   await adapter.getCapabilities()

@@ -201,7 +201,7 @@ test('tools/call list_requirements：不传参数时使用 eligible 默认过滤
   )
 })
 
-test('tools/call get_requirement：正文/作者/附件/最近评论', async () => {
+test('tools/call get_requirement：正文/作者/图片/附件/最近评论', async () => {
   const response = await server.request({
     jsonrpc: '2.0',
     id: 5,
@@ -213,6 +213,7 @@ test('tools/call get_requirement：正文/作者/附件/最近评论', async () 
   assert.equal(requirement.title, 'Add widget')
   assert.match(requirement.body, /Widget spec/)
   assert.deepEqual(requirement.author, { id: 'u1', name: 'alice' })
+  assert.deepEqual(requirement.images, [`${fake.url}/files/pic.png`])
   assert.equal(requirement.attachments[0].name, 'spec.md')
   assert.deepEqual(
     requirement.comments.map((comment) => comment.author.name),

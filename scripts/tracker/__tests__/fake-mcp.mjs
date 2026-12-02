@@ -105,6 +105,7 @@ function handleTool(state, name, args = {}) {
       body: requirement.body,
       author: requirement.author,
       assignees: requirement.assignees,
+      images: requirement.images ?? [],
       attachments: requirement.attachments,
       comments: requirement.comments,
     })

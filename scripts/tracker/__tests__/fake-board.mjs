@@ -36,6 +36,7 @@ function initialPosts() {
       createdBy: 'u1',
       owner: 'u2',
       createdAt: '2026-01-02T00:00:00.000Z',
+      images: ['/files/pic.png'],
       attachments: [{ name: 'spec.md', path: '/files/spec.md' }],
     },
     {
@@ -84,6 +85,7 @@ function initialComments() {
         _id: 'c1',
         post: 'p1',
         content: 'first comment',
+        images: ['/files/comment.png'],
         createdBy: 'u1',
         createdAt: '2026-01-02T01:00:00.000Z',
       },

@@ -144,7 +144,7 @@ test('listRequirements: since 过滤 createdAt 早于时间的需求', async () 
   )
 })
 
-test('getRequirement: 正文、作者/负责人、附件与隐藏标记剥离', async () => {
+test('getRequirement: 正文、作者/负责人、图片、附件与隐藏标记剥离', async () => {
   const adapter = makeAdapter()
   const requirement = await adapter.getRequirement({ id: 'p1' })
 
@@ -152,18 +152,21 @@ test('getRequirement: 正文、作者/负责人、附件与隐藏标记剥离', 
   assert.equal(requirement.body, '## Body\n\nWidget spec')
   assert.deepEqual(requirement.author, { id: 'u1', name: 'alice' })
   assert.deepEqual(requirement.assignees, [{ id: 'u2', name: 'bob', role: 'owner' }])
+  assert.deepEqual(requirement.images, [`${fake.url}/files/pic.png`])
   assert.deepEqual(requirement.attachments, [{ name: 'spec.md', url: `${fake.url}/files/spec.md` }])
   assert.deepEqual(requirement.comments, [
     {
       id: 'c1',
       author: { id: 'u1', name: 'alice' },
       body: 'first comment',
+      images: [`${fake.url}/files/comment.png`],
       createdAt: '2026-01-02T01:00:00.000Z',
     },
     {
       id: 'c2',
       author: { id: 'u2', name: 'bob' },
       body: 'claimed',
+      images: [],
       createdAt: '2026-01-02T02:00:00.000Z',
     },
   ])
