@@ -1392,6 +1392,91 @@ describe('AcpSession auto-recovery', () => {
     expect(client.connections[0]!.promptCalls.length).toBe(2)
   })
 
+  it('clears the retry bar on the first visible output, before the retried RPC settles', async () => {
+    let resolveRetry: ((r: PromptResponse) => void) | undefined
+    client = new ScriptedClient({
+      loadSession: true,
+      promptResults: [
+        () => Promise.reject(transientError()),
+        () =>
+          new Promise<PromptResponse>((resolve) => {
+            resolveRetry = resolve
+          }),
+      ],
+    })
+    svc = makeService(client, new ConfigurationService())
+    const s = await svc.createSession()
+    await s.whenConnected()
+
+    void s.sendPrompt('do it')
+    // The retried attempt went out: the bar stays, but its countdown is gone.
+    await waitFor({ get: () => client.connections[0]!.promptCalls.length }, (n) => n === 2)
+    await waitFor(s.recoveryState, (v) => v?.phase === 'retrying' && v.nextAttemptAt === undefined)
+
+    // The agent streams again while the whole prompt RPC is still pending.
+    client.emit(0, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'hi' },
+    })
+    await waitFor(s.recoveryState, (v) => v === undefined)
+    expect(s.status.get()).toBe('running')
+    expect(client.connections[0]!.promptCalls.length).toBe(2)
+
+    resolveRetry?.({ stopReason: 'end_turn' } as PromptResponse)
+    await waitFor(s.status, (v) => v === 'idle')
+  })
+
+  it('does not clear the retry bar on output that arrives mid-backoff', async () => {
+    // Clearing here would reject the backoff sleep — i.e. cancel the automatic
+    // retry — so the `nextAttemptAt` guard is load-bearing, not cosmetic.
+    __setRecoveryBackoffForTests(() => 500)
+    client = new ScriptedClient({
+      loadSession: true,
+      promptResults: [
+        () => Promise.reject(transientError()),
+        () => Promise.resolve({ stopReason: 'end_turn' } as PromptResponse),
+      ],
+    })
+    svc = makeService(client, new ConfigurationService())
+    const s = await svc.createSession()
+    await s.whenConnected()
+
+    void s.sendPrompt('do it')
+    await waitFor(s.recoveryState, (v) => v?.phase === 'retrying' && v.nextAttemptAt !== undefined)
+    client.emit(0, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'late chunk' },
+    })
+    expect(s.recoveryState.get()?.phase).toBe('retrying')
+    expect(s.recoveryState.get()?.nextAttemptAt).toBeDefined()
+
+    // The scheduled attempt still goes out and recovers.
+    await waitFor({ get: () => client.connections[0]!.promptCalls.length }, (n) => n === 2)
+    await waitFor(s.recoveryState, (v) => v === undefined && s.status.get() === 'idle')
+  })
+
+  it('keeps the manual retry affordance when output arrives after the budget is exhausted', async () => {
+    client = new ScriptedClient({
+      loadSession: true,
+      promptResults: [
+        () => Promise.reject(transientError()),
+        () => Promise.reject(transientError()),
+        () => Promise.reject(transientError()),
+      ],
+    })
+    svc = makeService(client, new ConfigurationService())
+    const s = await svc.createSession()
+    await s.whenConnected()
+
+    await s.sendPrompt('do it')
+    await waitFor(s.recoveryState, (v) => v?.phase === 'exhausted')
+    client.emit(0, {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: 'late chunk' },
+    })
+    expect(s.recoveryState.get()?.phase).toBe('exhausted')
+  })
+
   it('hands a transient retry that ends in an agent_crash to the reconnect tier, not exhausted', async () => {
     client = new ScriptedClient({
       loadSession: true,

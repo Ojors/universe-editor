@@ -848,7 +848,9 @@ export interface IAcpSession {
    * hot-reconnect after the agent process died / stalled); `undefined` when
    * healthy. The chat UI renders a non-intrusive bar from this: countdown to
    * the next automatic attempt, a cancel button while attempts are pending,
-   * and a manual-retry button once they ran out (`exhausted`).
+   * and a manual-retry button once they ran out (`exhausted`). A retried
+   * attempt already on the wire keeps the bar without a countdown until its
+   * first visible output clears it.
    */
   readonly recoveryState: IObservable<AcpRecoveryState | undefined>
   /**

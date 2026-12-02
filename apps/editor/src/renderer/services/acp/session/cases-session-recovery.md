@@ -74,6 +74,8 @@ claude CLI 按 `_meta.messageId` 对 prompt 去重：已收到过的 uuid 直接
 
 RecoveryBar 只渲染当前 state，倒计时定时器 fire 完就没人再推进它；残留的 `retrying` 会永久转圈且没有 Retry 按钮（症状指纹：状态条卡在「Agent temporarily unavailable. Retrying… (2/3)」、倒计时归零后文案不再变，只能手动点 ×）。收尾责任按出口各自负责、**刻意不用统一 finally**（`agent_crash` 分支把 recovery 交棒给 reconnect tier，统一 finally 会误标成 exhausted）：成功 → clear；abort 分支（`AcpAbortError`）→ clear；退避 sleep 被打断的 catch → clear（这两处都在 `!this._reconnecting` 守卫内——Stop/× 是取消不是失败，不给 manual-retry 条）；`agent_crash` → 交棒 `_handleConnectionLost` 覆盖成 `reconnecting`、**勿收尾**；终止分支 → `!this._reconnecting && (attempt > 1 || budget !== undefined)` 写 `exhausted` + `_failedPrompt`（`budget` 由 `retryBudgetFor(verdict.cls)` 单点求值，`reason` 走 `retryReason(verdict)`：限流固定成 `'rate_limited'` 这个稳定 token，其余用 `verdict.kind ?? verdict.cls`）——非可重试类的 fatal/quota/auth 在「重试后的下一次尝试」收场也要落 exhausted，否则残留 retrying。配套约定：**看门狗豁免只认 `recovery.hasPending`**（有真实定时器），不认「有 state」——残留 retrying 无定时器必须回落 stall watchdog；**idle reaper 只豁免进行中的 recovery**（`retrying`/`reconnecting`），`exhausted` 是终态不阻止回收，否则 fatal/quota/auth 终态会让 agent 进程永远不被空闲回收（等于用内存不释放换状态残留）。
 
+**attempt 在途期间允许保留 `retrying`，但 state 必须不带 `nextAttemptAt`**：退避 `sleep` 正常结束后、真正发包前调用 `recovery.markAttemptDispatched()`（`acpSessionRecovery.ts`），它把 state 重建为同内容、无 `nextAttemptAt` 的形状——倒计时消失（RecoveryBar 退回无倒计时的「Retrying… (n/m)」），episode 仍在。`applyUpdate` 的可见输出计数统一走 `_noteAgentOutput()`，在收到该 attempt 首个可见输出时立即 `clear()`，不等整条 `session/prompt` RPC settle（长 turn、vendor `no_result`/idle 不 settle 时，等 RPC 结束才清会让横幅在 agent 明显恢复后仍残留数分钟）。**`nextAttemptAt` 守卫是承重的**：退避等待中 `clear()` 会 `_cancelTimer()` 并 reject sleep，等于取消自动重试——退避期间迟到的旧 attempt 输出绝不能触发清除。成功分支的 clear 仍负责「零可见输出但 RPC 成功」的收尾；`exhausted` / `agent_crash` / reconnect 档不动。在途 attempt 的 `hasPending === false`，继续受 stall watchdog 监管；在途期间点 × 只清条、不 abort RPC（Stop 才是中止手段）。
+
 ## claude CLI usage 记账崩溃：按 message 文本归类 transient 自动续跑
 
 **现象**：claude-code 会话在 turn 尾报 `Internal error: undefined is not an object (evaluating 'e.includes')`（2026-08 现场多次），一个几分钟到几十分钟的 turn 被整体作废。
@@ -105,7 +107,7 @@ RecoveryBar 只渲染当前 state，倒计时定时器 fire 完就没人再推�
 
 **手动 Retry 会开一整份新预算**：`retryRecovery()` 走一遍全新的 `_sendWithRecovery`，所以限流未解除时连点 Retry 会再安静等一轮（有意为之：用户主动要求再试）。
 
-**已知局限（本次不修）**：退避期间用户又发了一条 prompt，新 turn 会踩掉**上一条** loop 的定时器——成功分支的 `recovery.clear()`（`phase === 'retrying'` 才清）、或它自己失败时 `recovery.sleep()` 开头的 `_cancelTimer()`，两者都拒绝旧 loop 挂着的 sleep，使原来那一轮静默结束（无 `[error]`、无 Retry 条），而它对 `_settleOrphanCompactions` 的收尾还可能落到新 turn 正在跑的压缩卡上。触发条件不是「新 prompt 成功」而是「新 prompt 走到任何碰 recovery 的路径」。`SessionRecovery` 的状态与定时器都是 per-session 单例，彻底修要给 episode 加 owner token，并与重连档共用的原语一起改。**本次改动把这个窗口从 ~8 秒放大到 ~5 分钟**，撞上的概率同步放大——所以这条从「边缘情况」升级成值得排期的一项。
+**已知局限（本次不修）**：退避期间用户又发了一条 prompt，新 turn 会踩掉**上一条** loop 的定时器——成功分支的 `recovery.clear()`（`phase === 'retrying'` 才清）、或它自己失败时 `recovery.sleep()` 开头的 `_cancelTimer()`，两者都拒绝旧 loop 挂着的 sleep，使原来那一轮静默结束（无 `[error]`、无 Retry 条），而它对 `_settleOrphanCompactions` 的收尾还可能落到新 turn 正在跑的压缩卡上。触发条件不是「新 prompt 成功」而是「新 prompt 走到任何碰 recovery 的路径」。`SessionRecovery` 的状态与定时器都是 per-session 单例，彻底修要给 episode 加 owner token，并与重连档共用的原语一起改。**本次改动把这个窗口从 ~8 秒放大到 ~5 分钟**，撞上的概率同步放大——所以这条从「边缘情况」升级成值得排期的一项。新增旁路：并发 steering turn 的可见输出也会经 `_noteAgentOutput()` 清掉在途 retried attempt 的横幅（此时该 attempt 的 state 无 `nextAttemptAt`，无 timer 可取消，影响仅 UI；该 attempt 失败会重新 set 回带倒计时的状态）。
 
 **待核实（未取证）**：claude 的订阅上限（5 小时 / 每周额度）如果也是以 `errorKind: 'rate_limit'` 上报，那撞硬上限的用户会从「10 秒后放弃」变成「安静等 5 分钟」。CLI 自己的文案通常带重置时间（「resets at …」），届时可考虑按文案把这类判成 `quota`；但结构化 kind 优先级高于文本，真要做得先在 `classifyClaudeKind` 里开口子。目前只在 claude CLI 实际输出里确认过 `rate_limit` 用于瞬时限流。
 

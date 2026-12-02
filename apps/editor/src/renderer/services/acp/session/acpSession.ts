@@ -656,9 +656,11 @@ interface PendingChildMerge {
 
 /**
  * Update kinds that surface as visible agent output. Feeds `_agentOutputCount`
- * — cancelTurn's "did the agent answer at all" signal. Metadata updates
- * (usage / config / session_info / available_commands) deliberately excluded:
- * they don't answer the user's prompt.
+ * — cancelTurn's "did the agent answer at all" signal, and the retry bar's
+ * "the retried attempt is demonstrably alive" signal (both via
+ * {@link AcpSession._noteAgentOutput}). Metadata updates (usage / config /
+ * session_info / available_commands) deliberately excluded: they don't answer
+ * the user's prompt.
  */
 const AGENT_OUTPUT_UPDATE_KINDS: ReadonlySet<SessionUpdate['sessionUpdate']> = new Set([
   'agent_message_chunk',
@@ -983,6 +985,8 @@ export class AcpSession extends Disposable implements IAcpSession {
    * so the agent transcript doesn't duplicate the turn, and a cancel is a
    * normal interruption keeping the partial turn on the timeline). Metadata
    * updates (usage / config / session_info / available_commands) don't move it.
+   * Also the recovery bar's proof that a dispatched retry has come back to life
+   * (see {@link _noteAgentOutput}).
    */
   private _agentOutputCount = 0
 
@@ -2598,6 +2602,10 @@ export class AcpSession extends Disposable implements IAcpSession {
           }
           return
         }
+        // The wait is over and this attempt is about to hit the wire: drop the
+        // countdown but keep `retrying` until the attempt's first visible
+        // output (or its settle) proves the agent is back.
+        this.recovery.markAttemptDispatched()
         // 退避结束后才轮换：取消时尚未发包，锚点保持不动；
         // 每次真正发包都必须换新 uuid（CLI 去重，重复会静默 no_result）。
         const episodeHasOutput = this._agentOutputCount !== snapshot.outputBaseline
@@ -3733,6 +3741,26 @@ export class AcpSession extends Disposable implements IAcpSession {
     return true
   }
 
+  /**
+   * Record one piece of visible agent output. If a retried attempt is already
+   * on the wire (`retrying` without a next-attempt deadline), this output is
+   * the direct evidence the agent is back: end the episode right here instead
+   * of waiting for the whole prompt RPC to settle — a long turn, or a vendor
+   * turn that never resolves, would otherwise leave the recovery bar up for
+   * minutes after recovery.
+   *
+   * The `nextAttemptAt` guard is load-bearing: while the backoff is still
+   * counting down, a late update from the failed attempt must not clear the
+   * state — `clear()` cancels the pending sleep, i.e. the automatic retry.
+   */
+  private _noteAgentOutput(): void {
+    this._agentOutputCount++
+    const state = this.recovery.state.get()
+    if (state?.phase === 'retrying' && state.nextAttemptAt === undefined) {
+      this.recovery.clear()
+    }
+  }
+
   applyUpdate(update: SessionUpdate): void {
     const sid = this.sessionIdOnAgent.get()
     // Liveness bookkeeping for the service's stall watchdog.
@@ -3830,7 +3858,7 @@ export class AcpSession extends Disposable implements IAcpSession {
       return
     }
     const parentId = readParentToolCallId(update)
-    if (AGENT_OUTPUT_UPDATE_KINDS.has(update.sessionUpdate)) this._agentOutputCount++
+    if (AGENT_OUTPUT_UPDATE_KINDS.has(update.sessionUpdate)) this._noteAgentOutput()
     if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       for (const change of readFileChanges(update)) {
         if (sid !== undefined) {
@@ -4663,7 +4691,7 @@ export class AcpSession extends Disposable implements IAcpSession {
       this._claudeCompactionToolCallIds.add(update.toolCallId)
       const result = readCompactionResult(update)
       if (result !== undefined) this._mergeCompactionResult(result)
-      this._agentOutputCount++
+      this._noteAgentOutput()
       return true
     }
     if (!codex) return false
@@ -4676,7 +4704,7 @@ export class AcpSession extends Disposable implements IAcpSession {
     } else if (status === 'failed') {
       this.applyCompaction(update.toolCallId, 'failed')
     }
-    this._agentOutputCount++
+    this._noteAgentOutput()
     return true
   }
 

@@ -92,6 +92,58 @@ describe('SessionRecovery', () => {
     expect(rec.state.get()).toBeUndefined()
   })
 
+  it('drops the countdown once the scheduled attempt is dispatched', () => {
+    rec.set({
+      phase: 'retrying',
+      attempt: 2,
+      maxAttempts: MAX_RECOVERY_ATTEMPTS,
+      reason: 'http_503',
+      nextAttemptAt: Date.now() + 2_000,
+    })
+    rec.markAttemptDispatched()
+    expect(rec.state.get()).toEqual({
+      phase: 'retrying',
+      attempt: 2,
+      maxAttempts: MAX_RECOVERY_ATTEMPTS,
+      reason: 'http_503',
+    })
+  })
+
+  it('leaves states alone that have no in-place attempt to mark', () => {
+    const alreadyOnWire = {
+      phase: 'retrying' as const,
+      attempt: 2,
+      maxAttempts: MAX_RECOVERY_ATTEMPTS,
+      reason: 'http_503',
+    }
+    rec.set(alreadyOnWire)
+    rec.markAttemptDispatched()
+    expect(rec.state.get()).toBe(alreadyOnWire)
+
+    // The reconnect tier also uses `nextAttemptAt`; marking an in-place retry
+    // dispatch must never strip its countdown.
+    const reconnectBackoff = {
+      phase: 'reconnecting' as const,
+      attempt: 2,
+      maxAttempts: MAX_RECOVERY_ATTEMPTS,
+      reason: 'crash',
+      nextAttemptAt: Date.now() + 2_000,
+    }
+    rec.set(reconnectBackoff)
+    rec.markAttemptDispatched()
+    expect(rec.state.get()).toBe(reconnectBackoff)
+
+    const exhausted = {
+      phase: 'exhausted' as const,
+      attempt: MAX_RECOVERY_ATTEMPTS,
+      maxAttempts: MAX_RECOVERY_ATTEMPTS,
+      reason: 'http_503',
+    }
+    rec.set(exhausted)
+    rec.markAttemptDispatched()
+    expect(rec.state.get()).toBe(exhausted)
+  })
+
   it('sleep resolves after the delay', async () => {
     const done = vi.fn()
     const p = rec.sleep(1000).then(done)

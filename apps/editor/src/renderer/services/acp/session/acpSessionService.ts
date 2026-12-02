@@ -2145,10 +2145,11 @@ export class AcpSessionService
       if (!(session instanceof AcpSession)) continue
       if (session.readOnly || session.status.get() !== 'running') continue
       // A session mid-backoff has a real pending automatic attempt — its wait
-      // is bounded by the countdown, so exempt it. A leftover recovery state
-      // with NO pending timer is the opposite: the retry loop has already
-      // unwound, so a silently-running turn must fall back to the stall
-      // watchdog instead of being exempted forever.
+      // is bounded by the countdown, so exempt it. No pending timer means
+      // either the retry loop already unwound (a leftover state) or its
+      // attempt is on the wire waiting for output; neither provides a bounded
+      // wait, so both must fall back to the stall watchdog instead of being
+      // exempted forever.
       if (session.recovery.hasPending) continue
       // Awaiting user input (question / permission card) is expected silence —
       // the agent is demonstrably alive (it just asked), and the wait lasts as

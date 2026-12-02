@@ -33,7 +33,11 @@ export interface AcpRecoveryState {
    * classifier's kind (e.g. `http_503`).
    */
   readonly reason: string
-  /** Epoch ms when the next attempt fires; drives the UI countdown. */
+  /**
+   * Epoch ms when the next attempt fires; drives the UI countdown. Absent while
+   * the scheduled attempt is already on the wire (and in terminal states), so
+   * the UI shows no countdown there.
+   */
   readonly nextAttemptAt?: number
 }
 
@@ -125,6 +129,27 @@ export class SessionRecovery {
   /** Publish (or patch) the current recovery state. */
   set(state: AcpRecoveryState): void {
     this.state.set(state, undefined)
+  }
+
+  /**
+   * The backoff wait ended and the scheduled attempt is now on the wire: drop
+   * the countdown but keep the episode visible until the attempt proves the
+   * agent is back. The session clears it from the attempt's first visible
+   * output instead of waiting for the whole prompt RPC to settle — a long turn
+   * (or a vendor turn that never resolves) would otherwise keep the bar up for
+   * minutes after the agent has demonstrably recovered.
+   */
+  markAttemptDispatched(): void {
+    const state = this.state.get()
+    if (state?.phase !== 'retrying' || state.nextAttemptAt === undefined) return
+    // Rebuild instead of spreading: `exactOptionalPropertyTypes` forbids
+    // assigning `undefined` to an optional property.
+    this.set({
+      phase: state.phase,
+      attempt: state.attempt,
+      maxAttempts: state.maxAttempts,
+      reason: state.reason,
+    })
   }
 
   /** Recovery succeeded (or a fresh user action superseded it) — clear state. */

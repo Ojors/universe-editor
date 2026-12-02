@@ -91,6 +91,25 @@ describe('RecoveryBar', () => {
     expect(screen.getByTestId('acp-recovery-retry')).toBeTruthy()
   })
 
+  it('keeps the retry bar without a countdown while the retried attempt is on the wire', () => {
+    // The backoff ended and the attempt was dispatched, but no output has
+    // arrived yet: no countdown to show, yet still recoverable/cancellable.
+    render(
+      <RecoveryBar
+        session={makeSession({
+          phase: 'retrying',
+          attempt: 2,
+          maxAttempts: 3,
+          reason: 'http_503',
+        })}
+      />,
+    )
+    const bar = screen.getByTestId('acp-recovery-bar')
+    expect(bar.textContent).toContain('Agent temporarily unavailable. Retrying… (2/3)')
+    expect(bar.textContent).not.toContain('Retrying in')
+    expect(screen.getByTestId('acp-recovery-cancel')).toBeTruthy()
+  })
+
   it('shows the waking message when an operation revived an idle-reclaimed session', () => {
     // The idle reaper stopped the agent to save memory, so nothing was lost and
     // nothing crashed — telling the user "connection lost" here would report a
