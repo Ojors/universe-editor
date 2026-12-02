@@ -573,6 +573,7 @@ export const ZH_CN_MESSAGES: MessageMap = {
   'vim.status.unsupported': '不支持：{key}',
   'vim.status.unsupportedTooltip': 'Vim 未绑定该按键',
   'vim.status.pendingTooltip': 'Vim 正在等待后续按键',
+  'vim.status.capsLockTooltip': 'Caps Lock 已开启。普通模式命令不受影响；插入模式会输入大写。',
   'vim.whichKey.more': '+{count} 项',
   'vim.whichKey.linewise': '{action}（整行）',
   'vim.whichKey.innerTextObject': '内部文本对象',

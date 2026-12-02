@@ -9,6 +9,7 @@ function event(
   key: string,
   modifiers: Partial<Pick<KeyboardEvent, 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>> = {},
   altGraph = false,
+  capsLock = false,
 ): KeyboardEvent {
   return {
     key,
@@ -17,7 +18,8 @@ function event(
     metaKey: false,
     shiftKey: false,
     ...modifiers,
-    getModifierState: (name: string) => name === 'AltGraph' && altGraph,
+    getModifierState: (name: string) =>
+      (name === 'AltGraph' && altGraph) || (name === 'CapsLock' && capsLock),
   } as unknown as KeyboardEvent
 }
 
@@ -74,5 +76,25 @@ describe('toVimKeyInput: AltGr and Option text', () => {
       ctrl: true,
       alt: true,
     })
+  })
+})
+
+describe('toVimKeyInput: Caps Lock', () => {
+  it('treats Caps Lock as no shift for letters', () => {
+    // CapsLock on, j pressed: event.key is 'J' with shiftKey false.
+    expect(toVimKeyInput(event('J', {}, false, true))).toMatchObject({
+      key: 'j',
+      shift: false,
+    })
+    // CapsLock + Shift + j: event.key is 'j' with shiftKey true.
+    expect(toVimKeyInput(event('j', { shiftKey: true }, false, true))).toMatchObject({
+      key: 'J',
+      shift: true,
+    })
+  })
+
+  it('leaves non-letter and AltGr text keys alone', () => {
+    expect(toVimKeyInput(event(';', {}, false, true))).toMatchObject({ key: ';' })
+    expect(toVimKeyInput(event('å', { altKey: true }, false, true))).toMatchObject({ key: 'å' })
   })
 })

@@ -206,6 +206,21 @@ export interface VimKeyEventLike {
   readonly altKey: boolean
   readonly metaKey: boolean
   readonly shiftKey: boolean
+  /** Present on real `KeyboardEvent`s; tests may omit it. */
+  getModifierState?(state: string): boolean
+}
+
+/**
+ * Caps Lock is a lock, not a Vim shift: it flips `event.key` for letters while
+ * keymaps stay case-sensitive. Flip it back so CapsLock+`j` still means `j`,
+ * and Shift+CapsLock+`j` still means `J`. Non-letters keep their spelling.
+ */
+export function normalizeCapsLockKey(key: string, capsLock: boolean): string {
+  if (!capsLock || key.length !== 1) return key
+  const code = key.charCodeAt(0)
+  if (code >= 65 && code <= 90) return String.fromCharCode(code + 32)
+  if (code >= 97 && code <= 122) return String.fromCharCode(code - 32)
+  return key
 }
 
 /**
@@ -216,9 +231,10 @@ export interface VimKeyEventLike {
  * prefixes shift — keymap authors write Vim, not keybindings.json.
  */
 export function vimKeyToken(event: VimKeyEventLike): string {
-  const special = DOM_KEY_TOKENS[event.key]
+  const key = normalizeCapsLockKey(event.key, event.getModifierState?.('CapsLock') === true)
+  const special = DOM_KEY_TOKENS[key]
   const functional = event.ctrlKey || event.altKey || event.metaKey
-  const base = special ?? (functional ? event.key.toLowerCase() : event.key)
+  const base = special ?? (functional ? key.toLowerCase() : key)
   if (!functional && special === undefined) return base
   const parts: string[] = []
   if (event.ctrlKey) parts.push('ctrl')

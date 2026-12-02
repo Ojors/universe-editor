@@ -94,7 +94,11 @@ export function useVimDispatcher(targetDocument: Document = document): void {
     targetDocument.addEventListener('focusin', onFocusIn, true)
     targetDocument.addEventListener('focusout', scheduleRefresh, true)
     const view = targetDocument.defaultView
+    const onBlur = (): void => {
+      vimModeService.reportCapsLock(false)
+    }
     view?.addEventListener('focus', scheduleRefresh)
+    view?.addEventListener('blur', onBlur)
     const surfaceSubscription = onDidChangeVimSurfaces(targetDocument, refresh)
     // Closing an auxiliary window hands focus back to the main window without
     // a focusin on it; re-evaluate on registry changes too.
@@ -107,6 +111,7 @@ export function useVimDispatcher(targetDocument: Document = document): void {
       targetDocument.removeEventListener('focusin', onFocusIn, true)
       targetDocument.removeEventListener('focusout', scheduleRefresh, true)
       view?.removeEventListener('focus', scheduleRefresh)
+      view?.removeEventListener('blur', onBlur)
       surfaceSubscription.dispose()
       addDocumentSubscription.dispose()
       removeDocumentSubscription.dispose()

@@ -171,7 +171,7 @@
 - 命令面板执行「切换 Vim 模式」（命令 id `workbench.action.toggleVimMode`）；
 - 点击状态栏右侧的模式图标（悬停显示当前模式，点击即切换开关）。
 
-任一窗口有 Vim surface 持有焦点时，状态栏显示当前模式文字：`NORMAL` / `INSERT` / `VISUAL` / `V-LINE` / `V-BLOCK`，终端 Normal 显示 `TERMINAL`。紧挨着有一个反馈条目：显示已输入但尚未完成的按键（如 `"a2d`、`g`、`3gg`、`<Space>w`），以及按下没有映射的键时短暂出现的 `Unsupported: <键>`。不需要这些可把 `vim.showStatusBar` 设为 `false`。关闭 `vim.enabled` 会立即恢复所有界面的普通键位。
+任一窗口有 Vim surface 持有焦点时，状态栏显示当前模式文字：`NORMAL` / `INSERT` / `VISUAL` / `V-LINE` / `V-BLOCK`，终端 Normal 显示 `TERMINAL`。Caps Lock 开启且当前不是 Insert 模式时，模式文字旁还会显示 `CAPS`：普通模式命令不受 Caps Lock 影响，要输入大写命令用 `Shift`（例如 CapsLock 下 `Shift+J` 仍是合并行）；Insert 模式仍按系统大小写输入。紧挨着有一个反馈条目：显示已输入但尚未完成的按键（如 `"a2d`、`g`、`3gg`、`<Space>w`），以及按下没有映射的键时短暂出现的 `Unsupported: <键>`。不需要这些可把 `vim.showStatusBar` 设为 `false`。关闭 `vim.enabled` 会立即恢复所有界面的普通键位。
 
 可以按界面单独关闭：`vim.surfaces.lists`（树 / 列表 / Markdown 预览与文档中心）、`vim.surfaces.menus`（菜单）、`vim.surfaces.overlays`（浮层 / 选择器 / 通知中心）、`vim.surfaces.tabs`（编辑器标签栏）、`vim.surfaces.activityBar`（ActivityBar 与视图容器标题）、`vim.surfaces.terminalNormalMode`（终端 Normal Mode）、`vim.surfaces.editor`（编辑器文本、Chat 输入框与 Output 面板）。
 

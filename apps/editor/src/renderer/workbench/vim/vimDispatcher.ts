@@ -297,12 +297,18 @@ export class VimDispatcher {
     if (isWebviewFocus(doc)) return false
     if (this._options.contextKeyService.get('quickInputVisible') === true) return false
 
+    // Caps Lock flips letter casing in `event.key`; the token/keymap layers
+    // normalize it back. Track the lock state so the status bar can explain
+    // why Insert mode is typing uppercase.
+    vim.reportCapsLock(event.getModifierState?.('CapsLock') === true)
+
     // Modifier-only keypresses carry no Vim token and must not disrupt a pending sequence.
     if (
       event.key === 'Shift' ||
       event.key === 'Control' ||
       event.key === 'Alt' ||
-      event.key === 'Meta'
+      event.key === 'Meta' ||
+      event.key === 'CapsLock'
     ) {
       return false
     }

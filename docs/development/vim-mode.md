@@ -187,6 +187,7 @@ useVimSurface({
 `IVimKeymapEntry`：`{ id, keys, command, args?, when?, surfaces?, scope? }`。
 
 - `keys` 是 **Vim token**，由 `vimKeyToken()` 生成：可打印键保留大小写（`g` 与 `G`），特殊键转小写名（`escape` / `enter` / `space` / `up` / `pagedown`…），带修饰键时按 `ctrl+alt+meta+shift+key` 顺序拼，且 key 小写（`ctrl+d`，不是 `Ctrl+D` / `shift+g`）。不要用 keybindings.json 的写法。`describeInvalidVimToken` 会把写错的 token 报出来。
+- **Caps Lock 在匹配层被忽略**：`vimKeyToken()` 与编辑器内核的 `toVimKeyInput()` 在 CapsLock 开启时翻转 ASCII 字母大小写，所以 CapsLock+`j` 仍是 `j`；要输入大写命令用 `Shift`（CapsLock+Shift+`j` → `J`）。Insert 模式不受影响，仍按系统大小写输入。CapsLock 开启且当前不是 Insert 模式时，状态栏模式条目旁显示 `CAPS`。
 - 多段 token 即序列：`['g','g']`、`['<leader>','e']`。`<leader>` 在 `mergeVimKeymap` 里替换为 `vim.leader`（默认 `space`）。`vim.leader` 先过 `normalizeLeader`：`Space` / `<space>` / 单个空格都归一为 `space`，多字符 token 转小写，不合法的值（空串、`<leader>` 自身、`describeInvalidVimToken` 不通过）回退默认并 `console.warn`。
 - `surfaces` 省略时：非编辑器 kind 全部可见；编辑器**只**可见以 `<leader>`（或已替换的 leader）开头的条目。显式列出 `editor` 时，leader 或**修饰键**（`ctrl+`/`alt+`/`meta+`）开头的条目对编辑器可见，裸键条目不可见（裸键归内核，`entryAppliesTo` 过滤）。跨 surface 同义的键（`Ctrl+O/I`）就这样只写一份。`scope: 'surface'` 的条目无视 `surfaces`。
 - **有效键位 = 合并结果**（`vimModeService.getEffectiveKeymap(kind, surfaceKeymap)`，按 `(kind, leader, configVersion)` 缓存，surface 自带键位另按数组引用缓存）：

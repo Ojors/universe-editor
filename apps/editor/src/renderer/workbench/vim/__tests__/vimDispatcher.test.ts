@@ -38,6 +38,7 @@ interface FakeVim extends IVimModeService {
   modes: Map<string, VimSurfaceMode>
   sequencePending: string[]
   unsupported: string[]
+  capsReports: boolean[]
   whichKeyEnabled: boolean
 }
 
@@ -77,6 +78,9 @@ function createVim(overrides: Partial<FakeVim> = {}): FakeVim {
       fake.unsupported.push(key)
     },
     unsupportedKey: undefined,
+    reportCapsLock: (open) => {
+      fake.capsReports.push(open)
+    },
     setEditorSubMode: () => undefined,
     getEditorSubMode: () => 'normal',
     getWhichKeyEnabled: () => fake.whichKeyEnabled,
@@ -87,6 +91,7 @@ function createVim(overrides: Partial<FakeVim> = {}): FakeVim {
     },
     sequencePending: [],
     unsupported: [],
+    capsReports: [],
     whichKeyEnabled: false,
     modes,
     ...overrides,
@@ -157,6 +162,19 @@ function press(key: string, init: KeyboardEventInit = {}, target: Document = doc
   } as never)
   Object.defineProperty(event, 'target', { value: target.activeElement })
   return event as unknown as KeyboardEvent
+}
+
+function pressWithCapsLock(
+  key: string,
+  capsLock: boolean,
+  init: KeyboardEventInit = {},
+): KeyboardEvent {
+  const event = press(key, init)
+  Object.defineProperty(event, 'getModifierState', {
+    configurable: true,
+    value: (state: string) => state === 'CapsLock' && capsLock,
+  })
+  return event
 }
 
 describe('VimDispatcher', () => {
@@ -302,6 +320,35 @@ describe('VimDispatcher', () => {
     Object.defineProperty(event, 'isComposing', { value: true })
     expect(dispatcher.handleKeyDown(doc, event)).toBe(false)
     expect(commands).not.toHaveBeenCalled()
+  })
+
+  it('reports Caps Lock state on every dispatched keydown', () => {
+    const el = element()
+    registerVimSurface(surface('list', el), doc)
+    el.focus()
+    const vim = createVim()
+    const { dispatcher } = createDispatcher({ vim })
+    dispatcher.handleKeyDown(doc, pressWithCapsLock('j', true))
+    expect(vim.capsReports.at(-1)).toBe(true)
+    dispatcher.handleKeyDown(doc, pressWithCapsLock('j', false))
+    expect(vim.capsReports.at(-1)).toBe(false)
+  })
+
+  it('does not cancel a pending sequence when Caps Lock is toggled', () => {
+    vi.useFakeTimers()
+    const el = element()
+    registerVimSurface(surface('list', el), doc)
+    el.focus()
+    const vim = createVim()
+    const { dispatcher, commands } = createDispatcher({ vim })
+    expect(dispatcher.handleKeyDown(doc, press('g'))).toBe(true)
+    expect(vim.sequencePending.at(-1)).toBe('g')
+
+    expect(dispatcher.handleKeyDown(doc, pressWithCapsLock('CapsLock', true))).toBe(false)
+    expect(vim.sequencePending.at(-1)).toBe('g')
+
+    expect(dispatcher.handleKeyDown(doc, press('g'))).toBe(true)
+    expect(commands).toHaveBeenCalledWith('list.focusFirst', { count: 1 })
   })
 
   it('passes webview focus through even when a menu is mounted', () => {

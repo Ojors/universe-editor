@@ -130,6 +130,8 @@ export interface IVimModeService {
   reportUnsupportedKey(key: string): void
   /** The key currently shown as unsupported-key feedback, or undefined. */
   readonly unsupportedKey: string | undefined
+  /** Caps Lock state reported by the dispatcher; drives the `CAPS` status entry. */
+  reportCapsLock(open: boolean): void
   /**
    * Fine-grained mode of the active editor surface. A visual flavour counts as
    * `normal` for `setMode` / `vimNormalMode` and additionally sets `vimVisualMode`.
@@ -149,6 +151,7 @@ export const IVimModeService = createDecorator<IVimModeService>('vimModeService'
 const VIM_STATUS_ENTRY_ID = 'vim-mode'
 const VIM_STATUS_PRIORITY = 5000
 const VIM_FEEDBACK_ENTRY_ID = 'vim-feedback'
+const VIM_CAPS_ENTRY_ID = 'vim-caps'
 const UNSUPPORTED_DISPLAY_MS = 1500
 const UNSUPPORTED_THROTTLE_MS = 100
 const DEFAULT_LEADER = 'space'
@@ -333,10 +336,12 @@ export class VimModeService extends Disposable implements IVimModeService {
   private _unsupported: string | undefined
   private _unsupportedTimer: ReturnType<typeof setTimeout> | undefined
   private _unsupportedRefreshedAt = 0
+  private _capsLock = false
 
   private _activeSurface: IVimActiveSurface | undefined
   private _statusEntry: IStatusBarEntryAccessor | undefined
   private _feedbackEntry: IStatusBarEntryAccessor | undefined
+  private _capsEntry: IStatusBarEntryAccessor | undefined
 
   constructor(
     @IConfigurationService private readonly _configurationService: IConfigurationService,
@@ -741,6 +746,45 @@ export class VimModeService extends Disposable implements IVimModeService {
   }
 
   /** Pending keys and the unsupported-key notice share one entry next to the mode. */
+  reportCapsLock(open: boolean): void {
+    if (this._capsLock === open) return
+    this._capsLock = open
+    this.syncStatusBar()
+  }
+
+  private syncCapsIndicator(): void {
+    const surface = this._activeSurface
+    const visible =
+      this._enabled &&
+      this._showStatusBar &&
+      this._capsLock &&
+      surface !== undefined &&
+      this.isSurfaceEnabled(surface.kind) &&
+      !this.isInsertMode(surface)
+    if (!visible) {
+      this._capsEntry?.dispose()
+      this._capsEntry = undefined
+      return
+    }
+    const entry: IStatusBarEntry = {
+      id: VIM_CAPS_ENTRY_ID,
+      text: '$(warning) CAPS',
+      tooltip: localize(
+        'vim.status.capsLockTooltip',
+        'Caps Lock is on. Vim commands ignore it; Insert mode types uppercase.',
+      ),
+      alignment: StatusBarAlignment.Right,
+      priority: VIM_STATUS_PRIORITY - 2,
+    }
+    if (this._capsEntry === undefined) this._capsEntry = this._statusBarService.addEntry(entry)
+    else this._capsEntry.update(entry)
+  }
+
+  private isInsertMode(surface: IVimActiveSurface): boolean {
+    if (surface.kind === 'editor') return this.getEditorSubMode(surface.surfaceKey) === 'insert'
+    return this.getMode(surface.surfaceKey, surface.defaultMode) === 'insert'
+  }
+
   private syncFeedback(): void {
     const text =
       this._unsupported !== undefined
@@ -779,12 +823,14 @@ export class VimModeService extends Disposable implements IVimModeService {
       this._statusEntry?.dispose()
       this._statusEntry = undefined
       this.syncFeedback()
+      this.syncCapsIndicator()
       return
     }
     const entry = this.statusEntry(surface, this.getMode(surface.surfaceKey, surface.defaultMode))
     if (this._statusEntry === undefined) this._statusEntry = this._statusBarService.addEntry(entry)
     else this._statusEntry.update(entry)
     this.syncFeedback()
+    this.syncCapsIndicator()
   }
 
   override dispose(): void {
@@ -794,6 +840,8 @@ export class VimModeService extends Disposable implements IVimModeService {
     this._statusEntry = undefined
     this._feedbackEntry?.dispose()
     this._feedbackEntry = undefined
+    this._capsEntry?.dispose()
+    this._capsEntry = undefined
     super.dispose()
   }
 }

@@ -325,6 +325,67 @@ describe('VimModeService', () => {
     expect(status.records).toHaveLength(1)
   })
 
+  it('shows a CAPS entry only in non-insert modes while Caps Lock is on', () => {
+    const { service, status } = create()
+    service.activateSurface(EDITOR)
+    const caps = () => status.records.filter((record) => record.entry['id'] === 'vim-caps').at(-1)
+    expect(caps()).toBeUndefined()
+
+    service.reportCapsLock(true)
+    expect(caps()?.entry).toMatchObject({
+      id: 'vim-caps',
+      text: '$(warning) CAPS',
+      priority: 4998,
+    })
+    expect(caps()?.disposed).toBe(false)
+
+    service.setMode(EDITOR.surfaceKey, 'insert')
+    expect(caps()?.disposed).toBe(true)
+
+    service.setMode(EDITOR.surfaceKey, 'normal')
+    expect(caps()?.disposed).toBe(false)
+
+    service.reportCapsLock(false)
+    expect(caps()?.disposed).toBe(true)
+  })
+
+  it('shows CAPS for terminal Normal but not terminal Insert', () => {
+    const { service, status } = create()
+    const terminal = {
+      surfaceKey: 'terminal:1',
+      kind: 'terminal' as const,
+      id: 'terminal:1',
+      defaultMode: 'insert' as const,
+    }
+    service.activateSurface(terminal)
+    service.reportCapsLock(true)
+    const caps = () => status.records.filter((record) => record.entry['id'] === 'vim-caps').at(-1)
+    expect(caps()).toBeUndefined()
+
+    service.setMode(terminal.surfaceKey, 'terminal-normal')
+    expect(caps()?.disposed).toBe(false)
+  })
+
+  it('hides CAPS when vim is off or the status bar is hidden', () => {
+    const hidden = create({ 'vim.enabled': true, 'vim.showStatusBar': false })
+    hidden.service.activateSurface(EDITOR)
+    hidden.service.reportCapsLock(true)
+    expect(hidden.status.records).toHaveLength(0)
+
+    const off = create({ 'vim.enabled': false })
+    off.service.activateSurface(EDITOR)
+    off.service.reportCapsLock(true)
+    expect(off.status.records).toHaveLength(0)
+  })
+
+  it('disposes the CAPS entry with the service', () => {
+    const { service, status } = create()
+    service.activateSurface(EDITOR)
+    service.reportCapsLock(true)
+    service.dispose()
+    expect(status.records.find((record) => record.entry['id'] === 'vim-caps')?.disposed).toBe(true)
+  })
+
   it('turns every context key off when vim is disabled', () => {
     const { service, context, config } = create()
     const setEnabled = (value: boolean) => {

@@ -6,6 +6,7 @@
  *  counts as a function key, how counts accumulate or how a stroke is consumed.
  *--------------------------------------------------------------------------------------------*/
 
+import { normalizeCapsLockKey } from '@universe-editor/workbench-ui'
 import type { VimKeyInput } from './vimTypes.js'
 
 /**
@@ -68,7 +69,9 @@ function isCharacterProducedByAltGr(event: KeyboardEvent): boolean {
 export function toVimKeyInput(event: KeyboardEvent): VimKeyInput {
   const text = isCharacterProducedByAltGr(event)
   return {
-    key: event.key,
+    key: text
+      ? event.key
+      : normalizeCapsLockKey(event.key, event.getModifierState?.('CapsLock') === true),
     ctrl: text ? false : event.ctrlKey,
     alt: text ? false : event.altKey,
     meta: event.metaKey,
