@@ -22,7 +22,7 @@ renderer 编辑器运行时的家：`EditorInput` 家族（本目录 28 个 `*In
 
 ## 文件 → 职责
 
-- `EditorService.ts` / `EditorGroupsService.ts` / `EditorGroup.ts` —— `IEditorService` 实现、分组模型、去重（`EditorService.ts:146`）。
+- `EditorService.ts` / `EditorGroupsService.ts` / `EditorGroup.ts` —— `IEditorService` 实现、分组模型、去重（`EditorService.ts:146`）；`moveEditor` 换组时经 `EditorViewStateCache.copyGroupEntries` 携带光标/滚动（viewState 按组 id 分桶，不复制就回文件顶部）。
 - `EditorResolverService.ts` + `FileEditorRegistry.ts` + `EditorComponentRegistry.ts` —— 扩展名/scheme → `EditorInput` 与挂载组件的注册表。
 - `FileEditorInput.ts` / `UntitledEditorInput.ts` —— 源文件与未命名；`EditorViewStateCache.ts` / `MarkdownPreviewViewStateCache.ts` —— 每 input 的视图状态快照。
 - 各视图 input：`DiffEditorInput.ts` / `MergeEditorInput.ts` / `TextSnapshotInput.ts` / `MarkdownPreviewInput.ts` / `HtmlPreviewInput.ts` / `ImageEditorInput.ts` / `DocEditorInput.ts` / `WebviewDiffInput.ts` / `WebviewPanelInput.ts` / `CustomEditorInput.ts` / `SettingsEditorInput.ts` / `KeybindingsEditorInput.ts` / `WelcomeEditorInput.ts` / `ReleaseNotesInput.ts` / `SchemaViewerInput.ts` / `TerminalEditorInput.ts` / `GitGraphEditorInput.ts` / `PerforceGraphEditorInput.ts` / `SwarmReviewEditorInput.ts` / `SwarmDiffEditorInput.ts` / `ProcessExplorerInput.ts` / `AiSettingsEditorInput.ts` / `StartupPerformanceInput.ts` / `InteractionPerformanceInput.ts`。

@@ -3,7 +3,7 @@
  *  activation, cross-part moves/copies and per-part layout state.
  *--------------------------------------------------------------------------------------------*/
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   autorun,
   EditorInput,
@@ -15,6 +15,7 @@ import {
 } from '@universe-editor/platform'
 import { EditorGroupsService } from '../EditorGroupsService.js'
 import { EditorService } from '../EditorService.js'
+import { EditorViewStateCache } from '../EditorViewStateCache.js'
 
 class TestInput extends EditorInput {
   constructor(
@@ -344,6 +345,23 @@ describe('EditorGroupsService — parts', () => {
 })
 
 describe('EditorGroupsService — cross-part editors', () => {
+  afterEach(() => EditorViewStateCache._resetForTests())
+
+  it('moveEditor carries the saved view state across parts', () => {
+    const svc = new EditorGroupsService()
+    const main = svc.mainPart.activeGroup
+    const aux = svc.createAuxiliaryPart({ activate: false })
+    const target = aux.activeGroup
+    const input = make('a')
+    main.openEditor(input)
+    const uri = input.resource.toString()
+    EditorViewStateCache.save(main.id, uri, { scrollTop: 5 })
+
+    svc.moveEditor(input, target, main)
+
+    expect(EditorViewStateCache.load(target.id, uri)).toEqual({ scrollTop: 5 })
+  })
+
   it('moveEditor uses the explicit source group when the same id is in several groups', () => {
     const svc = new EditorGroupsService()
     const main = svc.mainPart.activeGroup

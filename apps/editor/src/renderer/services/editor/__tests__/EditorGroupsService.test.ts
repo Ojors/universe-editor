@@ -2,9 +2,10 @@
  *  Tests for the renderer EditorGroupsService.
  *--------------------------------------------------------------------------------------------*/
 
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EditorInput, GroupDirection, GroupLocation, URI } from '@universe-editor/platform'
 import { EditorGroupsService } from '../EditorGroupsService.js'
+import { EditorViewStateCache } from '../EditorViewStateCache.js'
 
 class TestInput extends EditorInput {
   constructor(
@@ -341,5 +342,42 @@ describe('EditorGroupsService — empty group auto-unlock', () => {
 
     expect(first.count).toBe(1)
     expect(svc.count).toBe(1)
+  })
+})
+
+describe('EditorGroupsService — moveEditor view state', () => {
+  afterEach(() => EditorViewStateCache._resetForTests())
+
+  it('carries the saved view state and cursor into the target group', () => {
+    const svc = new EditorGroupsService()
+    const first = svc.activeGroup
+    const second = svc.addGroup(first, GroupDirection.Right)
+    const a = make('a')
+    first.openEditor(a)
+    const uri = a.resource.toString()
+    EditorViewStateCache.save(first.id, uri, { scrollTop: 42 })
+    EditorViewStateCache.saveCursor(first.id, uri, { lineNumber: 7, column: 3 })
+
+    svc.moveEditor(a, second)
+
+    expect(EditorViewStateCache.load(second.id, uri)).toEqual({ scrollTop: 42 })
+    expect(EditorViewStateCache.loadCursor(second.id, uri)).toEqual({ lineNumber: 7, column: 3 })
+  })
+
+  it('keeps the target group state when it already shows the same editor', () => {
+    const svc = new EditorGroupsService()
+    const first = svc.activeGroup
+    const second = svc.addGroup(first, GroupDirection.Right)
+    const original = make('a')
+    const clone = make('a')
+    first.openEditor(original)
+    second.openEditor(clone)
+    const uri = original.resource.toString()
+    EditorViewStateCache.save(first.id, uri, { from: 'source' })
+    EditorViewStateCache.save(second.id, uri, { from: 'target' })
+
+    svc.moveEditor(original, second)
+
+    expect(EditorViewStateCache.load(second.id, uri)).toEqual({ from: 'target' })
   })
 })

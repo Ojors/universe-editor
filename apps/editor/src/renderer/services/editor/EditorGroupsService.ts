@@ -31,6 +31,7 @@ import {
   type ServicesAccessor,
 } from '@universe-editor/platform'
 import { EditorPart } from './EditorPart.js'
+import { EditorViewStateCache } from './EditorViewStateCache.js'
 import type { ISerializedEditorGroupsState } from './editorGroupsPersistence.js'
 
 export { EditorGroup } from './EditorGroup.js'
@@ -253,6 +254,7 @@ export class EditorGroupsService extends Disposable implements IEditorGroupsServ
     if (!actual) return
     const sticky = src.isSticky(actual)
     const index = src.indexOf(actual)
+    this._copyViewState(actual, src, dst)
     src.detachEditor(actual)
     try {
       // If the target already holds a same-id editor (e.g. a split clone),
@@ -530,6 +532,18 @@ export class EditorGroupsService extends Disposable implements IEditorGroupsServ
       }
     }
     return undefined
+  }
+
+  /**
+   * View states are keyed by group id, so a move between groups must carry them
+   * or the target mounts at the top of the file. When the target already holds a
+   * same-id editor, `openEditor` migrates into that instance — the target's own
+   * cursor/scroll must win, so skip the copy.
+   */
+  private _copyViewState(editor: EditorInput, source: IEditorGroup, target: IEditorGroup): void {
+    if (target.contains(editor)) return
+    const uri = editor.resource?.toString()
+    if (uri) EditorViewStateCache.copyGroupEntries(source.id, target.id, uri)
   }
 
   override dispose(): void {

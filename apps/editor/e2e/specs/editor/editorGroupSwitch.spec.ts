@@ -11,10 +11,13 @@
  *   7. Vim <leader>w H/J/K/L moves the active tab between groups
  *--------------------------------------------------------------------------------------------*/
 
+import { rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, expect } from '../../fixtures/sharedApp.js'
 import type { WorkbenchPO } from '../../pages/WorkbenchPO.js'
 import { setVimEnabled } from '../../pages/vimHelpers.js'
 import type { Page } from '@playwright/test'
+import { mkTempDir } from '@universe-editor/e2e-harness'
 
 // Move DOM focus out of the editor onto a real focusable element (an activity
 // bar item). The project's Ctrl+K chord navigation is only authoritative while
@@ -172,6 +175,56 @@ test.describe('@p1 editor group move — MoveEditorToRightGroup', () => {
 
     // The new right group is active and B is its active editor.
     await expect.poll(() => workbench.getActiveEditorUri()).toBe(uriB)
+  })
+
+  test('moving an editor into a new group preserves its cursor and scroll @regression', async ({
+    page,
+    workbench,
+  }) => {
+    await workbench.waitForRestored()
+
+    const tmpDir = mkTempDir('universe-editor-group-move-')
+    const other = join(tmpDir, 'other.txt')
+    const file = join(tmpDir, 'long.txt')
+    writeFileSync(other, 'other file')
+    writeFileSync(file, Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'))
+
+    try {
+      // A second tab keeps the source group alive after the move (an emptied
+      // group is auto-removed, which would collapse back to one group).
+      for (const path of [other, file]) {
+        await page.evaluate(([fsPath]) => window.__E2E__!.openFileUri(fsPath!), [
+          path.replace(/\\/g, '/'),
+        ] as const)
+      }
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorUri()), { timeout: 5000 })
+        .toContain('long.txt')
+
+      // Park the cursor deep in the file so the viewport scrolls off line 1.
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.setActiveEditorCursor(180, 4)))
+        .toBe(true)
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorCursor()?.lineNumber))
+        .toBe(180)
+      const topBefore = await page.evaluate(() => window.__E2E__!.getActiveEditorFirstVisibleLine())
+      expect(topBefore).toBeGreaterThan(1)
+
+      await workbench.runCommand('workbench.action.moveEditorToRightGroup')
+      await expect.poll(() => workbench.getEditorGroupCount()).toBe(2)
+      await expect.poll(() => workbench.getActiveEditorUri()).toContain('long.txt')
+
+      // The moved tab must reopen at the same cursor/viewport, not at the top.
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorCursor()?.lineNumber))
+        .toBe(180)
+      await expect
+        .poll(() => page.evaluate(() => window.__E2E__!.getActiveEditorFirstVisibleLine()))
+        .toBe(topBefore)
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })
 
