@@ -13,6 +13,7 @@ import {
   IConfigurationService,
   IEditorGroupsService,
   ThrottledDelayer,
+  markAsSingleton,
   type EditorInput,
   type IConfigurationChangeEvent,
   type IWorkbenchContribution,
@@ -81,7 +82,9 @@ export class AutoSaveContribution extends Disposable implements IWorkbenchContri
     if (existing?.model === model) return
     existing?.store.dispose()
 
-    const store = new DisposableStore()
+    // Lives as long as the model (an open editor keeps it alive through teardown
+    // leak snapshots); singleton-rooted like other service-lifetime subscriptions.
+    const store = markAsSingleton(new DisposableStore())
     store.add(model.onDidChangeContent(() => this._onModelContent(model)))
     store.add(model.onWillDispose(() => this._forgetModel(key, model)))
     this._modelBindings.set(key, { model, store })
