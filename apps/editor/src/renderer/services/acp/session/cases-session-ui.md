@@ -1,6 +1,6 @@
 # cases-session-ui
 
-> 本文从 `services/acp/session/CLAUDE.md` 拆出，范围是：会话 UI 的逐案坑——标题四个写入方 + 跨工作区持久化（`set_session_title`）与跨 bucket 回填、长 timeline 滚动抖动、第一条用户消息常驻渲染、卡片折叠两层、执行时间统计、子 Agent 卡片（首行：任务标题 / 跑动区间 / 模型与 ≈¥；正文：请求）、上游故障呈现（HTTP 200 空 body）、卡片产出文档在侧边组打开。路由入口见 [CLAUDE.md](CLAUDE.md)「常见任务 → 改哪里」与「易踩坑速记」。
+> 本文从 `services/acp/session/CLAUDE.md` 拆出，范围是：会话 UI 的逐案坑——标题四个写入方 + 跨工作区持久化（`set_session_title`）与跨 bucket 回填、长 timeline 滚动抖动、链接提示（`F`）开侧组后被回流钉底、第一条用户消息常驻渲染、卡片折叠两层、执行时间统计、子 Agent 卡片（首行：任务标题 / 跑动区间 / 模型与 ≈¥；正文：请求）、上游故障呈现（HTTP 200 空 body）、卡片产出文档在侧边组打开。路由入口见 [CLAUDE.md](CLAUDE.md)「常见任务 → 改哪里」与「易踩坑速记」。
 
 ## 会话标题四个写入方，优先级 manual > ai > 首条 prompt 派生（`derivedTitle`）> agent 报告（`session_info_update`/hydrate 的 summary）
 
@@ -15,6 +15,13 @@
 **(a) 补偿策略太宽**：`ChatBody` 的动态虚拟行从 `estimateRow` 切到真实高度时，TanStack Virtual 默认以 `item.start < scrollOffset` 判断是否补偿，会把顶部半可见行也按完整高度差反向修正 `scrollTop`，与用户向上滚动互相拉扯。修法：`shouldAdjustScrollPositionOnItemSizeChange` 必须只在整行位于视口上方（`item.end <= scrollOffset`）时返回 true（见 `timelineVirtualScroll.ts`）；虚拟模式同时设 `overflow-anchor: none` 避免 Chromium 原生锚定重复补偿；restore / bottom-pin 收敛窗口可临时设 `() => false`，结束后必须恢复自定义策略，不能恢复为 `undefined`（否则退回 TanStack 默认规则）。
 
 **(b) 行高每次挂载不稳定（真根因，即使全表高度已重算过仍复发）**：`item.end <= offset` 只是必要条件不是充分条件——若视口上方某行每次重挂载测出的高度都不同，补偿会重挂载它、它又闪回旧高度，形成自持振荡。两个已修案例：① `TerminalOutput`（execute 卡片）首帧按全高挂载、随后 async 夹到 240px；② `UserMessageItem`（>160px 长用户消息）曾完全无 seed（`useState(false)` + `useEffect` 迟夹高），且首版估算按字符数算列宽、对 CJK 低估一半行数（中文≈2 列宽）——长中文会话 outline 跳转后向上轻滚即必现「上下闪动 + 持续上漂」。修法在高度源头，基建收敛在 `contentOverflow.ts`：CJK 宽度感知的纯函数估算同步 seed `overflows`（首帧即最终夹后高度）+ 按 contentKey 的**测量缓存**（remount 直接用上次实测，估算边缘偏差只翻转一次即被钉住），两叶子共用（见 `ToolCallOutput.tsx` / `UserMessageItem.tsx`）。**任何叶子组件在挂载后异步改变自身高度都可能复现此环**，新增此类组件时首帧高度必须可由数据同步推定（估算 + 测量缓存双保险）。回归测试：`timelineVirtualScroll.test.ts`（预测逻辑）+ `contentOverflow.test.ts`（CJK 估算/缓存）+ e2e `agents/agentsScrollJitter.spec.ts` 两用例（真 `page.mouse.wheel` 打点 `window.__TIMELINE_SIZE_CORRECTIONS_TOTAL__` 证明静止时无自持补偿环——注意合成 `el.scrollTop=x`+dispatch scroll 会重置 `scrollAdjustments` 掩盖该环，必须用真滚轮）。
+
+## 聊天内链接提示（`F`）在侧组打开链接后视口被顶走
+
+现象：最后一条消息（常见：`onlyMessage` 下只剩一条 agent 回复）含文件链接，`Shift+F` 弹提示、按标签开右侧组后，聊天视口跳到该消息首行对齐顶部（似 `Ctrl+Alt+I`）。**两层独立成因，都要修**：
+
+- **(a) 标签键同时命中 timeline 的 bare `a` 键位**：`ScrollAcpTimelineToTopAction`（`agentTimelineActions.ts`，`when: ACP_NAV_WHEN`）绑裸 `a`，而链接提示的 keydown 原先监听 **document capture**；全局键位分发器（`useGlobalKeybindingHandler`）同样是 document capture 且注册更早，先执行了「滚到顶部」，提示过滤器随后才合成 click（同节点 `stopPropagation` 拦不住先注册的监听）。单链接的标签就是 `a`，所以几乎必现。修法：`useMarkdownLinkHints` 的 keydown 改到 **window capture**（与 Vim dispatcher 同层，早于 document 分发器；修饰键组合仍放行）。守护：`useMarkdownLinkHints.test.tsx`「preempts the document-capture keybinding dispatcher」。
+- **(b) 列宽变窄的重排被当成内容增长**：`ensureSideGroup` 把编辑器区等分，聊天列宽减半 → 换行翻倍、内容变高 → 内容 RO 只看高度，贴底时执行 `scrollToBottomStable()` 重新钉底，最后一条消息（半宽下高于视口）的首行被 sticky overlay 钉到顶部。修法：两个 RO 都跟踪**滚动容器的 border-box 宽度**，变窄（>0.5px）视为 reflow——清 `stick` + `persist`、重置高度基线、不钉底。三个易错点：① 不能看内容宽/`clientWidth`（滚动条出现会缩 ~8px，首次可滚动就被误判）；② 虚拟化下宽度变化与虚拟行重新测量分属不同 RO 周期，只跳过当次回调会让迟到回调再次钉底，必须清 stick；③ 先取消 `scrollToBottomStable` 的 `bottomRafRef` 循环（它不检查 stick），并中止 `pinningRef` 的贴底恢复窗口。守护：`ChatBody.test.tsx`「treats a layout width shrink as reflow」+ e2e `agents/chatLinkHints.spec.ts` 的 `@regression`「Shift+F opens the link beside the chat without re-pinning the timeline」（同时断言 `scrollTop` 不被重置与重新钉底）。
 
 ## 第一条用户消息不在 `displayTimeline` 里
 

@@ -1368,19 +1368,31 @@ class FakeResizeObserver {
   }
 }
 
-function stubRectHeight(el: Element, height: number): void {
+function stubRect(el: Element, width: number, height: number): void {
   ;(el as HTMLElement).getBoundingClientRect = (() =>
     ({
       top: 0,
       left: 0,
-      right: 0,
+      right: width,
       bottom: height,
-      width: 0,
+      width,
       height,
       x: 0,
       y: 0,
       toJSON() {},
     }) as DOMRect) as never
+}
+
+function stubRectHeight(el: Element, height: number): void {
+  stubRect(el, 0, height)
+}
+
+function fireObservers(node: Element): void {
+  act(() => {
+    for (const o of FakeResizeObserver.instances) {
+      if (o.nodes.includes(node)) o.cb()
+    }
+  })
 }
 
 describe('ChatBody — re-pin on async content growth', () => {
@@ -1451,6 +1463,66 @@ describe('ChatBody — re-pin on async content growth', () => {
 
     // Position held — growth must not yank a user who scrolled away.
     expect(scroll.scrollTop).toBe(200)
+  })
+
+  // Opening an editor group beside the chat halves its width. The reflow makes
+  // every line wrap once more, so the content grows without ANY new content.
+  // Re-pinning here is the "last message jumps to the top" bug. In virtual mode
+  // the width change and the taller measurement arrive in separate observer
+  // cycles, so dropping `stick` (not merely skipping one callback) is what
+  // stops the later cycle from pinning.
+  it('treats a layout width shrink as reflow, not content growth', () => {
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+    const items: readonly TimelineItem[] = [
+      { kind: 'message', id: 'a', message: makeMessage('a', 'first') },
+    ]
+    const { container } = renderChat(makeSession('s1', items))
+    const scroll = scrollEl(container)
+    const content = container.querySelector<HTMLElement>('[data-testid="acp-timeline"]')!
+
+    Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true })
+    Object.defineProperty(scroll, 'clientHeight', { value: 300, configurable: true })
+    scroll.scrollTop = 1700
+
+    // happy-dom has no layout: establish the pre-split width baseline by hand.
+    stubRect(scroll, 800, 300)
+    stubRectHeight(content, 0)
+    fireObservers(content)
+
+    // Split: the column narrows while the virtual spacer still reports its old
+    // height — the height growth arrives in a later observer cycle.
+    stubRect(scroll, 450, 300)
+    fireObservers(content)
+    expect(scroll.scrollTop).toBe(1700)
+
+    // The virtualizer now writes the taller measured height back. The stick was
+    // already dropped, so even a same-width growth must not pin.
+    Object.defineProperty(scroll, 'scrollHeight', { value: 6000, configurable: true })
+    stubRectHeight(content, 6000)
+    fireObservers(content)
+    expect(scroll.scrollTop).toBe(1700)
+    expect(AcpChatViewStateCache.load('s1')?.stuck).toBe(false)
+  })
+
+  // The chatBody itself also loses height when siblings reflow, which used to be
+  // an unconditional re-pin. A pure height shrink (width unchanged) must keep
+  // doing that; only width changes are reflow.
+  it('still re-pins when chatBody height shrinks with an unchanged width', () => {
+    globalThis.ResizeObserver = FakeResizeObserver as unknown as typeof ResizeObserver
+    const items: readonly TimelineItem[] = [
+      { kind: 'message', id: 'a', message: makeMessage('a', 'first') },
+    ]
+    const { container } = renderChat(makeSession('s1', items))
+    const scroll = scrollEl(container)
+
+    Object.defineProperty(scroll, 'scrollHeight', { value: 2000, configurable: true })
+    Object.defineProperty(scroll, 'clientHeight', { value: 300, configurable: true })
+    stubRect(scroll, 800, 300)
+    fireObservers(scroll)
+
+    Object.defineProperty(scroll, 'clientHeight', { value: 200, configurable: true })
+    fireObservers(scroll)
+    expect(scroll.scrollTop).toBe(2000)
   })
 })
 

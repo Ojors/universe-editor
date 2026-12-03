@@ -98,6 +98,48 @@ describe('useMarkdownLinkHints — listener scope', () => {
     })
     expect(clicks).toEqual(['a'])
   })
+
+  it('preempts the document-capture keybinding dispatcher while hints are shown', () => {
+    const win = new Window()
+    const doc = win.document as unknown as Document
+    const root = doc.createElement('div') as HTMLElement
+    root.getBoundingClientRect = () => rect(0, 0, 1000, 1000)
+    doc.body.appendChild(root)
+
+    // The workbench dispatcher is a document-capture listener registered long
+    // before any hint mounts. A label like `a` must not also resolve the chat's
+    // bare-`a` scroll-to-top binding.
+    const dispatcherSaw: string[] = []
+    doc.addEventListener('keydown', (e) => dispatcherSaw.push((e as KeyboardEvent).key), true)
+
+    const clicks: string[] = []
+    const anchor = doc.createElement('a')
+    anchor.setAttribute('href', 'https://example.com/a')
+    anchor.getBoundingClientRect = () => rect(10, 10, 100, 20)
+    anchor.addEventListener('click', () => clicks.push('a'))
+    root.appendChild(anchor)
+
+    const rootRef = { current: root }
+    const { result } = renderHook(() => useMarkdownLinkHints(rootRef), { container: doc.body })
+    act(() => result.current.show(false))
+
+    const label = generateHintLabels(1, DEFAULT_HINT_CHARS)[0]!
+    act(() => {
+      // happy-dom only walks the Window on document-targeted events; Chromium
+      // includes it for element targets too (that is what the Vim dispatcher
+      // relies on), so dispatching on the document is the faithful stand-in.
+      doc.dispatchEvent(
+        new win.KeyboardEvent('keydown', {
+          key: label,
+          bubbles: true,
+          cancelable: true,
+        }) as unknown as Event,
+      )
+    })
+
+    expect(clicks).toEqual(['a'])
+    expect(dispatcherSaw).toEqual([])
+  })
 })
 
 describe('useMarkdownLinkHints — input guards', () => {

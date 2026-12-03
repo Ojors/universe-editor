@@ -168,6 +168,8 @@ const selectionSyncEmitter = new Emitter<{
 }>()
 
 const STICK_THRESHOLD_PX = 32
+// Layout widths are subpixel in Chromium; only a real column resize should count.
+const LAYOUT_WIDTH_EPSILON_PX = 0.5
 
 // The chat timeline is a `list` Vim surface, and lists swallow printable keys.
 // Bind `f` / `F` per-surface (not in the shared default keymap) so only the
@@ -1322,6 +1324,27 @@ function ChatScroll({
     step()
   }, [])
 
+  // A narrower column reflows every wrapped line, so the content grows without
+  // any new content arriving. Chasing the bottom here would yank the reader —
+  // and in virtual mode the taller rows are measured across several observer
+  // cycles, so skipping a single callback is not enough: drop the stick so no
+  // later growth callback pins either. The next real user scroll to the bottom
+  // re-arms it through handleScroll.
+  const dropStickForLayoutReflow = useCallback(() => {
+    // scrollToBottomStable's own RAF loop does not check `stick`; cancel it or
+    // it keeps pinning through the reflow.
+    if (bottomRafRef.current !== undefined) {
+      cancelOwnerFrame(bottomRafRef.current)
+      bottomRafRef.current = undefined
+    }
+    if (pinningRef.current) activeScrollStopRef.current?.()
+    if (restoringRef.current || !stickRef.current) return
+    stickRef.current = false
+    // The unmount flush falls back to the saved `stuck` when the node is already
+    // detached, so a tab switch right after the reflow would restore bottom-pinned.
+    persist()
+  }, [persist])
+
   // Drive scrollTop by hand across a short RAF window, re-running `applyOnce` every
   // frame until it converges or the user scrolls. This is the shared engine behind
   // two callers that both fight the estimate→measured coordinate shift: the restore
@@ -1518,17 +1541,29 @@ function ChatScroll({
     const el = containerRef.current
     if (!el) return
     let prevHeight = el.clientHeight
+    // Border box, not clientWidth/content-box: the scrollbar appearing shrinks the
+    // content box by ~8px and must NOT read as a layout reflow (that would stop
+    // the follow as soon as the chat first becomes scrollable).
+    let prevWidth = el.getBoundingClientRect().width
     const ResizeObserverCtor = getOwnerResizeObserver(el)
     const observer = ResizeObserverCtor
       ? new ResizeObserverCtor(() => {
+          const width = el.getBoundingClientRect().width
+          const widthShrank = width < prevWidth - LAYOUT_WIDTH_EPSILON_PX
+          prevWidth = width
           const h = el.clientHeight
+          if (widthShrank) {
+            prevHeight = h
+            dropStickForLayoutReflow()
+            return
+          }
           if (h < prevHeight && stickRef.current) scrollToBottomStable()
           prevHeight = h
         })
       : null
     observer?.observe(el)
     return () => observer?.disconnect()
-  }, [scrollToBottomStable])
+  }, [scrollToBottomStable, dropStickForLayoutReflow])
 
   // Re-pin when the scroll CONTENT grows asynchronously without a corresponding
   // timeline mutation — the tailContentSignature effect above only catches growth
@@ -1546,10 +1581,27 @@ function ChatScroll({
     const content = container.querySelector<HTMLElement>('[data-testid="acp-timeline"]')
     if (!content) return
     let prevHeight = content.getBoundingClientRect().height
+    // Read the SCROLL CONTAINER's border-box width: the content element's own
+    // width shrinks when the scrollbar appears, which must not count as reflow.
+    let prevWidth = container.getBoundingClientRect().width
     const ResizeObserverCtor = getOwnerResizeObserver(content)
     const observer = ResizeObserverCtor
       ? new ResizeObserverCtor(() => {
+          // A narrowing column reflows every wrapped line taller — layout, not
+          // content. The first callback often still sees the old height (virtual
+          // rows are re-measured across later cycles), hence the width check here
+          // rather than inferring reflow from the height delta.
+          const width = container.getBoundingClientRect().width
+          const widthShrank = width < prevWidth - LAYOUT_WIDTH_EPSILON_PX
+          prevWidth = width
           const h = content.getBoundingClientRect().height
+          if (widthShrank) {
+            // Re-base so the deferred measurement growth compares against the
+            // post-reflow height, then stop following the bottom.
+            prevHeight = h
+            dropStickForLayoutReflow()
+            return
+          }
           // Only chase growth, and only while pinned — a shrink or an out-of-view
           // change must not yank a user who has scrolled up. restoringRef guards the
           // restore window, which drives scrollTop by hand.
@@ -1559,7 +1611,7 @@ function ChatScroll({
       : null
     observer?.observe(content)
     return () => observer?.disconnect()
-  }, [virtualize, hasTimelineContent, scrollToBottomStable])
+  }, [virtualize, hasTimelineContent, scrollToBottomStable, dropStickForLayoutReflow])
 
   // Writes a per-item collapse override. Idempotent on purpose: the keyboard's
   // Alt+H/L already know the state they want, so they never read the resolved

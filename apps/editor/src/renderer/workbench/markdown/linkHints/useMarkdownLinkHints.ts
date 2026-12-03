@@ -8,8 +8,9 @@
  *  Activation re-dispatches a synthetic `click` on the target <a>, so all of the
  *  preview's existing link routing (external URL / file: / file-path / inline
  *  code) is reused verbatim — no opening logic is duplicated here. While hints
- *  are showing the hook owns the keyboard at the capture phase, so letters filter
- *  labels instead of reaching the page.
+ *  are showing the hook owns the keyboard at the window capture phase (ahead of
+ *  the workbench keybinding dispatcher), so letters filter labels instead of
+ *  reaching the page.
  *--------------------------------------------------------------------------------------------*/
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react'
@@ -185,16 +186,22 @@ export function useMarkdownLinkHints<T extends HTMLElement>(
     // Stale positions are worse than no hints: dismiss on scroll/resize/blur.
     // Listen on the root's own document/window: the preview may live in an
     // auxiliary window, whose events never reach the main document.
+    //
+    // The keyboard listener sits on the WINDOW capture phase, ahead of the
+    // workbench's document-capture keybinding dispatcher (registered before this
+    // hook mounts). On the document, the dispatcher won the capture phase and a
+    // hint label like `a` also ran the chat timeline's bare-`a` scroll-to-top
+    // command before the label was applied.
     const dismiss = (): void => hide()
     const root = rootRef.current
     const doc = root?.ownerDocument ?? document
     const view = doc.defaultView ?? window
-    doc.addEventListener('keydown', onKeyDown, true)
+    view.addEventListener('keydown', onKeyDown, true)
     root?.addEventListener('scroll', dismiss, { passive: true })
     view.addEventListener('resize', dismiss)
     view.addEventListener('blur', dismiss)
     return () => {
-      doc.removeEventListener('keydown', onKeyDown, true)
+      view.removeEventListener('keydown', onKeyDown, true)
       root?.removeEventListener('scroll', dismiss)
       view.removeEventListener('resize', dismiss)
       view.removeEventListener('blur', dismiss)
