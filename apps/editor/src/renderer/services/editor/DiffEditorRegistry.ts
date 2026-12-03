@@ -60,6 +60,25 @@ class DiffEditorRegistryImpl {
     return list[list.length - 1]?.editor
   }
 
+  /** Every live diff mount, in registration order; auto-save uses this for blur hooks. */
+  entries(): readonly {
+    readonly input: EditorInput
+    readonly editor: monaco.editor.IStandaloneDiffEditor
+    readonly groupId: number | undefined
+  }[] {
+    const result: {
+      input: EditorInput
+      editor: monaco.editor.IStandaloneDiffEditor
+      groupId: number | undefined
+    }[] = []
+    for (const [input, list] of this._map) {
+      for (const registration of list) {
+        result.push({ input, editor: registration.editor, groupId: registration.groupId })
+      }
+    }
+    return result
+  }
+
   _resetForTests(): void {
     this._map.clear()
   }

@@ -60,6 +60,7 @@ import { TerminalEditorLifecycleContribution } from '../TerminalEditorLifecycleC
 import { MonacoKeybindingSyncContribution } from '../MonacoKeybindingSyncContribution.js'
 import { MonacoDefaultKeybindingOverrideContribution } from '../MonacoDefaultKeybindingOverrideContribution.js'
 import { DocumentSyncContribution } from '../DocumentSyncContribution.js'
+import { AutoSaveContribution } from '../AutoSaveContribution.js'
 import { WillSaveParticipantContribution } from '../WillSaveParticipantContribution.js'
 import { CodeActionsOnSaveContribution } from '../CodeActionsOnSaveContribution.js'
 import { DidSaveNotificationContribution } from '../DidSaveNotificationContribution.js'
@@ -546,6 +547,15 @@ ContributionsRegistry.registerContribution(
 ContributionsRegistry.registerContribution(
   'workbench.contrib.documentSync',
   DocumentSyncContribution,
+  WorkbenchPhase.AfterRestore,
+)
+
+// `files.autoSave` runtime: debounce content changes (afterDelay) and save on text
+// blur (onFocusChange). AfterRestore so Monaco models/editors already exist; the
+// contribution also catches models created later.
+ContributionsRegistry.registerContribution(
+  'workbench.contrib.autoSave',
+  AutoSaveContribution,
   WorkbenchPhase.AfterRestore,
 )
 

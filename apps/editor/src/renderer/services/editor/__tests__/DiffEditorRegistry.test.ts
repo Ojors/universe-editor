@@ -43,4 +43,23 @@ describe('DiffEditorRegistry', () => {
     DiffEditorRegistry.unregister(a, ed)
     expect(DiffEditorRegistry.get(a)).toBeUndefined()
   })
+
+  it('exposes every live mount through entries()', () => {
+    const a = input('a')
+    const ed1 = diffEditor()
+    const ed2 = diffEditor()
+    DiffEditorRegistry.register(a, ed1, 1)
+    DiffEditorRegistry.register(a, ed2, 2)
+
+    expect(DiffEditorRegistry.entries()).toEqual([
+      { input: a, editor: ed1, groupId: 1 },
+      { input: a, editor: ed2, groupId: 2 },
+    ])
+
+    DiffEditorRegistry.unregister(a, ed1)
+    expect(DiffEditorRegistry.entries()).toEqual([{ input: a, editor: ed2, groupId: 2 }])
+
+    DiffEditorRegistry.unregister(a, ed2)
+    expect(DiffEditorRegistry.entries()).toEqual([])
+  })
 })

@@ -7,7 +7,7 @@
  *  baseline, and save() writing the edited buffer back through IFileService.
  *--------------------------------------------------------------------------------------------*/
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Range } from 'monaco-editor'
 import {
   IFileService,
@@ -17,6 +17,7 @@ import {
   type IFileService as IFileServiceType,
 } from '@universe-editor/platform'
 import { DiffEditorInput } from '../DiffEditorInput.js'
+import { SaveParticipant } from '../../extensions/SaveParticipant.js'
 import { MonacoModelRegistry } from '../../../workbench/editor/monaco/MonacoModelRegistry.js'
 
 function makeFs(initial: Record<string, string> = {}): IFileServiceType & {
@@ -339,6 +340,30 @@ describe('DiffEditorInput', () => {
       expect(ok).toBe(true)
       expect(fs.writes).toEqual([{ path: uri.toString(), content: 'edited' }])
       expect(input.isDirty).toBe(false)
+      input.dispose()
+    })
+
+    it('forwards the save reason to save participants', async () => {
+      const uri = URI.file('/ws/reason.txt')
+      fs.store[uri.toString()] = 'disk'
+      const input = inst.createInstance(
+        DiffEditorInput,
+        uri,
+        'head',
+        'disk',
+        undefined,
+        undefined,
+        true,
+      )
+      const model = input.acquireModifiedModel()
+      await flush()
+      model.setValue('edited')
+      const participate = vi.spyOn(SaveParticipant, 'participate')
+
+      await input.save(3)
+
+      expect(participate).toHaveBeenLastCalledWith(model, 3)
+      participate.mockRestore()
       input.dispose()
     })
 

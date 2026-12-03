@@ -19,7 +19,7 @@ import {
 import { basenameOfResource } from '../../workbench/files/resourceInfo.js'
 import { languageForResource } from '../../workbench/files/resourceLanguage.js'
 import { MonacoModelRegistry } from '../../workbench/editor/monaco/MonacoModelRegistry.js'
-import { SaveParticipant } from '../extensions/SaveParticipant.js'
+import { SaveParticipant, type SaveReason } from '../extensions/SaveParticipant.js'
 import { DidSaveNotification } from '../extensions/DidSaveNotification.js'
 import { applyMinimalTextEdit, normalizeToModelEol } from './minimalModelEdit.js'
 import { isModelAtCleanVersion } from './modelDirty.js'
@@ -184,7 +184,7 @@ export class FileEditorInput extends EditorInput {
     return this._lastKnownMtime
   }
 
-  override async save(): Promise<boolean> {
+  override async save(reason: SaveReason = 1): Promise<boolean> {
     if (this._isReadonly) return true
     const model = MonacoModelRegistry.peek(this._resource)
     if (!model) {
@@ -209,7 +209,7 @@ export class FileEditorInput extends EditorInput {
     }
     // Let save participants (e.g. ESLint fix-all-on-save via
     // workspace.onWillSaveTextDocument) mutate the model before we read it.
-    await SaveParticipant.participate(model, 1)
+    await SaveParticipant.participate(model, reason)
     if (model.isDisposed()) return true
     const text = model.getValue()
     noteSelfWrite(this._resource)

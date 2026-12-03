@@ -13,6 +13,7 @@ import {
   type IFileService as IFileServiceType,
 } from '@universe-editor/platform'
 import { FileEditorInput } from '../FileEditorInput.js'
+import { SaveParticipant } from '../../extensions/SaveParticipant.js'
 import { EditorViewStateCache } from '../EditorViewStateCache.js'
 import { MonacoModelRegistry } from '../../../workbench/editor/monaco/MonacoModelRegistry.js'
 
@@ -200,6 +201,23 @@ describe('FileEditorInput', () => {
     expect(input.isDirty).toBe(false)
     expect(input.backupContent).toBe('{"a":2}')
     MonacoModelRegistry.release(input.resource)
+    input.dispose()
+  })
+
+  it('forwards the save reason to save participants', async () => {
+    const input = inst.createInstance(FileEditorInput, uri)
+    const model = await input.resolveModel()
+    const participate = vi.spyOn(SaveParticipant, 'participate')
+
+    await input.save()
+    expect(participate).toHaveBeenLastCalledWith(model, 1)
+
+    model.setValue('{"a":3}')
+    input.updateDirtyFromModel(model)
+    await input.save(2)
+    expect(participate).toHaveBeenLastCalledWith(model, 2)
+
+    participate.mockRestore()
     input.dispose()
   })
 

@@ -19,7 +19,7 @@ import {
 } from '@universe-editor/platform'
 import { basenameOfResource } from '../../workbench/files/resourceInfo.js'
 import { MonacoModelRegistry } from '../../workbench/editor/monaco/MonacoModelRegistry.js'
-import { SaveParticipant } from '../extensions/SaveParticipant.js'
+import { SaveParticipant, type SaveReason } from '../extensions/SaveParticipant.js'
 import { DidSaveNotification } from '../extensions/DidSaveNotification.js'
 import { noteSelfWrite } from './selfWriteRegistry.js'
 import { EditorViewStateCache } from './EditorViewStateCache.js'
@@ -428,7 +428,7 @@ export class DiffEditorInput extends EditorInput {
     }
   }
 
-  override async save(): Promise<boolean> {
+  override async save(reason: SaveReason = 1): Promise<boolean> {
     if (!this.modifiedEditable) return true
     const model = this.peekModifiedModel()
     if (!model) {
@@ -451,7 +451,7 @@ export class DiffEditorInput extends EditorInput {
     }
     // Let save participants (e.g. ESLint fix-all-on-save via
     // workspace.onWillSaveTextDocument) mutate the model before we read it.
-    await SaveParticipant.participate(model, 1)
+    await SaveParticipant.participate(model, reason)
     if (model.isDisposed()) return true
     const text = model.getValue()
     noteSelfWrite(this.modifiedUri)
