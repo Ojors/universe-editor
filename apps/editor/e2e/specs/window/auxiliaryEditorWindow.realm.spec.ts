@@ -157,9 +157,10 @@ test.describe('@p1 auxiliary editor windows — cross-realm DOM', () => {
     await expect(page.getByTestId('acp-config-model-trigger')).toBeAttached({ timeout: 5000 })
 
     // The echo fixture prefixes "echo: ", so start with a newline to put the
-    // fence at the beginning of a line. A path inside a comment stays one
-    // Monaco token span, which CodeBlock's linkifier can split; a bare path in
-    // a ts fence is tokenized across several spans and intentionally stays plain.
+    // fence at the beginning of a line. A path inside a comment is one Monaco
+    // token; long lines split that token into 50-char same-style span pieces,
+    // which CodeBlock rejoins before linkifying. Bare paths tokenized into
+    // differently styled spans intentionally stay plain.
     await page.evaluate(() => window.__E2E__!.sendAcpPrompt('\n```ts\n// see src/a.ts\n```'))
     await expect
       .poll(() => page.evaluate(() => window.__E2E__!.getAcpMessages().length), { timeout: 10000 })

@@ -102,6 +102,38 @@ describe('CodeBlock copy button', () => {
   })
 })
 
+describe('CodeBlock split-token links', () => {
+  it('opens the complete path when colorize split the comment token', async () => {
+    // Monaco's colorizer cuts a long basic-ASCII token every 50 chars; the
+    // linkifier has to rejoin those same-style span pieces before matching.
+    mocks.colorize.mockReset()
+    mocks.colorize.mockResolvedValue(
+      '<span><span class="mtk4">// Editor/ShowTimelineEditor/ShowTimelineFrameList</span>' +
+        '<span class="mtk4">.tsx:258</span></span><br/>',
+    )
+    const open = vi.fn()
+    render(
+      <CodeBlock
+        code="// Editor/ShowTimelineEditor/ShowTimelineFrameList.tsx:258"
+        lang="ts"
+        onOpenFilePath={open}
+      />,
+    )
+    await act(async () => {})
+
+    const link = screen.getByTestId('md-codeblock-filepath')
+    expect(link.textContent).toBe('Editor/ShowTimelineEditor/ShowTimelineFrameList.tsx:258')
+    fireEvent.click(link)
+    expect(open).toHaveBeenCalledWith(
+      'Editor/ShowTimelineEditor/ShowTimelineFrameList.tsx',
+      258,
+      undefined,
+      undefined,
+      { target: 'default' },
+    )
+  })
+})
+
 describe('CodeBlock streaming gate', () => {
   const HIGHLIGHTED = '<span class="tok">const</span> a = 1'
 

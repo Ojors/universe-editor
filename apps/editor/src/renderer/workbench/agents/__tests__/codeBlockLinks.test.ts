@@ -63,6 +63,90 @@ describe('linkifyFilePathsInCode', () => {
     expect(a?.dataset['path']).toBe('src/app/main.ts')
   })
 
+  // Monaco's colorizer hard-splits a long basic-ASCII token every 50 chars into
+  // adjacent same-style spans (viewLineRenderer's splitLargeTokens). The
+  // linkifier must rejoin those pieces before matching, otherwise the path and
+  // its :line suffix end up in different text nodes.
+  it('rejoins Monaco 50-char split pieces so the :line suffix stays in the link', () => {
+    const el = makeCode(
+      '<span><span class="mtk4">// Editor/Common/BaseComponent/CommonComponent.tsx</span>' +
+        '<span class="mtk4">:844</span></span><br/>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    const links = el.querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    const a = links[0]
+    expect(a?.textContent).toBe('Editor/Common/BaseComponent/CommonComponent.tsx:844')
+    expect(a?.dataset['path']).toBe('Editor/Common/BaseComponent/CommonComponent.tsx')
+    expect(a?.dataset['line']).toBe('844')
+    expect(el.textContent).toContain('// Editor/Common')
+  })
+
+  it('rejoins a split comment token instead of linking a middle fragment', () => {
+    const el = makeCode(
+      '<span><span class="mtk4">// Editor/ShowTimelineEditor/ShowTimelineFrameList</span>' +
+        '<span class="mtk4">.tsx:258</span></span><br/>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    const links = Array.from(el.querySelectorAll('a'))
+    expect(links).toHaveLength(1)
+    expect(links[0]?.textContent).toBe('Editor/ShowTimelineEditor/ShowTimelineFrameList.tsx:258')
+    expect(links[0]?.dataset['path']).toBe('Editor/ShowTimelineEditor/ShowTimelineFrameList.tsx')
+    expect(links[0]?.dataset['line']).toBe('258')
+    // Before rejoining, the non-anchored pattern started at the inner slash and
+    // linked only `/ShowTimelineEditor/ShowTimelineFrameList`.
+    expect(links.some((a) => a.dataset['path']?.startsWith('/ShowTimelineEditor'))).toBe(false)
+  })
+
+  it('rejoins a token split into more than two pieces', () => {
+    const el = makeCode(
+      '<span><span class="mtk4">// Editor/Common/</span>' +
+        '<span class="mtk4">BaseComponent/</span>' +
+        '<span class="mtk4">CommonComponent.tsx:844</span></span><br/>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    const links = el.querySelectorAll('a')
+    expect(links).toHaveLength(1)
+    expect(links[0]?.textContent).toBe('Editor/Common/BaseComponent/CommonComponent.tsx:844')
+    expect(links[0]?.dataset['line']).toBe('844')
+    expect(el.querySelectorAll('span.mtk4')).toHaveLength(1)
+  })
+
+  it('does not merge adjacent spans with different classes', () => {
+    // A path tokenized into differently styled spans is intentionally left
+    // plain; merging across styles would link the whole `src/foo/bar.ts`.
+    const el = makeCode(
+      '<span><span class="mtk1">src/foo/</span><span class="mtk2">bar.ts</span></span>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    expect(el.querySelectorAll('span.mtk1')).toHaveLength(1)
+    expect(el.querySelectorAll('span.mtk2')).toHaveLength(1)
+    expect(el.querySelector('a[data-path="src/foo/bar.ts"]')).toBeNull()
+  })
+
+  it('does not merge spans with equal class but different attributes', () => {
+    const el = makeCode(
+      '<span><span class="mtk4">src/foo/</span><span class="mtk4" dir="rtl">bar.ts</span></span>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    expect(el.querySelectorAll('span.mtk4')).toHaveLength(2)
+    expect(el.querySelector('a[data-path="src/foo/bar.ts"]')).toBeNull()
+  })
+
+  it('stays idempotent after merging split pieces', () => {
+    const el = makeCode(
+      '<span><span class="mtk4">// Editor/Common/BaseComponent/CommonComponent.tsx</span>' +
+        '<span class="mtk4">:844</span></span><br/>',
+    )
+    linkifyFilePathsInCode(el, 'lnk')
+    linkifyFilePathsInCode(el, 'lnk')
+    expect(el.querySelectorAll('a')).toHaveLength(1)
+    expect(el.querySelectorAll('span.mtk4')).toHaveLength(1)
+    expect(el.querySelector('a')?.textContent).toBe(
+      'Editor/Common/BaseComponent/CommonComponent.tsx:844',
+    )
+  })
+
   it('is idempotent — a second pass does not double-wrap', () => {
     const el = makeCode(escapeHtmlText('src/a/b.ts'))
     linkifyFilePathsInCode(el, 'lnk')

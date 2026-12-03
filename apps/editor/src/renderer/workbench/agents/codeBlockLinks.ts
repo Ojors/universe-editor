@@ -7,10 +7,12 @@
  *  rendered prose and the terminal link provider (FILE_PATH_PATTERN), so exactly
  *  the same set of paths is recognized everywhere.
  *
- *  A path that Monaco split across several token spans (a bare, unquoted path
- *  tokenized as `ident / ident . ext`) stays plain — matching is per text node,
- *  which covers the common cases (paths inside strings, comments, or plain-text
- *  fences) while never breaking span structure.
+ *  A bare, unquoted path tokenized into differently styled spans (e.g. TS
+ *  identifiers vs delimiters) stays plain because matching is per text node and
+ *  those spans are never joined. Monaco does, however, split ONE token into
+ *  adjacent same-style span pieces for basic-ASCII lines (LongToken = 50 chars,
+ *  viewLineRenderer.splitLargeTokens); those pieces are rejoined first so a path
+ *  or its `:line` suffix that straddles the split is still linked as one run.
  *--------------------------------------------------------------------------------------------*/
 
 import { isElementLike } from '@universe-editor/workbench-ui'
@@ -34,6 +36,9 @@ export function escapeHtmlText(s: string): string {
  * double effect invocation) won't double-wrap.
  */
 export function linkifyFilePathsInCode(root: HTMLElement, linkClass: string): void {
+  // Monaco's colorizer may have split one token across several spans; rejoin
+  // them first or a path straddling the cut is only partially matched.
+  mergeSplitTokenSpans(root)
   // The block may live in an auxiliary window's document; the walker and every
   // replacement node must belong to that document, not the main realm's.
   const doc = root.ownerDocument
@@ -48,6 +53,69 @@ export function linkifyFilePathsInCode(root: HTMLElement, linkClass: string): vo
     textNodes.push(text)
   }
   for (const textNode of textNodes) replaceTextNode(textNode, linkClass, doc)
+}
+
+const TEXT_NODE = 3
+
+/**
+ * Rejoin the span pieces Monaco produced by splitting one long token. Pieces of
+ * the same token share every attribute, so merging them is a rendering-neutral
+ * transform; spans with different styles are left apart on purpose, which keeps
+ * a bare path tokenized into differently colored spans plain.
+ */
+function mergeSplitTokenSpans(parent: Node): void {
+  let child = parent.firstChild
+  while (child !== null) {
+    if (!isElementLike(child)) {
+      child = child.nextSibling
+      continue
+    }
+    if (isLeafSpan(child)) {
+      let next = child.nextSibling
+      while (isLeafSpan(next) && hasSameAttributes(child, next)) {
+        absorbSpan(child, next)
+        next = child.nextSibling
+      }
+    } else {
+      mergeSplitTokenSpans(child)
+    }
+    child = child.nextSibling
+  }
+}
+
+function isLeafSpan(node: Node | null): node is Element {
+  return (
+    node !== null &&
+    isElementLike(node) &&
+    node.localName === 'span' &&
+    node.firstElementChild === null
+  )
+}
+
+function hasSameAttributes(a: Element, b: Element): boolean {
+  if (a.attributes.length !== b.attributes.length) return false
+  for (let i = 0; i < a.attributes.length; i++) {
+    const attr = a.attributes.item(i)
+    if (attr === null || b.getAttribute(attr.name) !== attr.value) return false
+  }
+  return true
+}
+
+function absorbSpan(target: Element, source: Element): void {
+  let node = source.firstChild
+  while (node !== null) {
+    const next = node.nextSibling
+    const tail = target.lastChild
+    if (node.nodeType === TEXT_NODE && tail !== null && tail.nodeType === TEXT_NODE) {
+      // Concatenate rather than append: adjacent text nodes would make the
+      // per-text-node matcher miss the path across the join again.
+      tail.nodeValue = (tail.nodeValue ?? '') + (node.nodeValue ?? '')
+    } else {
+      target.appendChild(node)
+    }
+    node = next
+  }
+  source.remove()
 }
 
 function replaceTextNode(textNode: Text, linkClass: string, doc: Document): void {
