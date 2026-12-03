@@ -289,6 +289,26 @@ describe('AuxiliaryEditorWindowService failure paths', () => {
     expect(source.contains(input)).toBe(true)
   })
 
+  it('opens a distinct instance that only shares the id of an already-open editor', async () => {
+    const source = ctx.groups.mainPart.activeGroup
+    const mounted = new TestInput('/same-id')
+    source.openEditor(mounted)
+    const fresh = new TestInput('/same-id')
+    expect(fresh.id).toBe(mounted.id)
+    expect(fresh).not.toBe(mounted)
+
+    const result = await ctx.service.openEditorInNewWindow(fresh)
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.editor).toBe(fresh)
+    expect(result.window.part.activeGroup.editors.includes(fresh)).toBe(true)
+    expect(result.window.part.activeGroup.editors.includes(mounted)).toBe(false)
+    expect(source.editors.includes(mounted)).toBe(true)
+    expect(source.editors.includes(fresh)).toBe(false)
+    expect(ctx.service.windows).toHaveLength(1)
+  })
+
   it('moves an already-open editor into the new window', async () => {
     const source = ctx.groups.mainPart.activeGroup
     const input = new TestInput('/move-me')

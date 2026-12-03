@@ -437,6 +437,27 @@ describe('openExistingInputWithTarget', () => {
     expect(groups.activeGroup.contains(input)).toBe(true)
   })
 
+  it('opens fresh when only a different instance with the same id is mounted', async () => {
+    const groups = makeGroups()
+    const aux = new FakeAuxiliaryEditorWindowService(groups)
+    const mounted = new PlainEditor(URI.file('X:/same-id.txt'))
+    groups.activeGroup.openEditor(mounted)
+    const fresh = new PlainEditor(URI.file('X:/same-id.txt'))
+    expect(fresh.id).toBe(mounted.id)
+
+    const result = await openExistingInputWithTarget(
+      makeServices(groups, aux),
+      fresh,
+      undefined,
+      'newWindow',
+    )
+
+    expect(result.handled).toBe(true)
+    expect(aux.calls).toHaveLength(1)
+    expect(aux.calls[0]!.options).toMatchObject({ mode: 'open' })
+    expect(groups.activeGroup.contains(mounted)).toBe(true)
+  })
+
   it('splits from the active part, not from a source group in another window', async () => {
     const partA = { id: 'aux' } as never
     const partB = { id: 'main' } as never

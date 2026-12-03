@@ -69,11 +69,16 @@ export function openTargetServicesFrom(accessor: ServicesAccessor): OpenTargetSe
   }
 }
 
+/**
+ * The group holding this exact instance (not merely an input with the same id):
+ * a fresh/clone input that only shares an open editor's id belongs on the
+ * "not mounted" path, and cleanup must not mistake it for a mounted tab.
+ */
 export function findGroupContaining(
   groups: IEditorGroupsService,
   editor: EditorInput,
 ): IEditorGroup | undefined {
-  return groups.groups.find((group) => group.contains(editor))
+  return groups.groups.find((group) => group.editors.includes(editor))
 }
 
 /** The group a side-open splits from: the open target group (last-used editor

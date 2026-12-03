@@ -141,8 +141,10 @@ export interface IAuxiliaryEditorWindowService {
    * Open `editor` in a new auxiliary window, or move/copy an already-open editor
    * into it. Sharing one EditorInput instance across groups is unsafe, so `open`
    * refuses an input that is still open elsewhere; callers pick `move`/`copy` for
-   * that case. On failure an `open` input is left untouched (the caller may fall
-   * back and owns disposal).
+   * that case. The refusal is by instance, not by id: a fresh/clone input that
+   * merely shares an open editor's id is exactly what `open` is for. On failure
+   * an `open` input is left untouched (the caller may fall back and owns
+   * disposal).
    */
   openEditorInNewWindow(
     editor: EditorInput,
@@ -388,6 +390,9 @@ export class AuxiliaryEditorWindowService
     if (mode === 'open') {
       // Two groups must not share one input instance: closing one would dispose
       // the other's tab. Callers pick move/copy when the editor is already open.
+      // Identity must be the instance itself — `contains`/`matches` compare ids,
+      // and a fresh/clone instance that only shares an open editor's id (e.g. a
+      // rebuilt FileEditorInput for a `path:line` link) is a legitimate `open`.
       if (this._findGroupContaining(editor)) {
         this._logger.warn(`open in new window refused: editor already open id=${editor.id}`)
         return { ok: false, reason: 'error' }
@@ -1136,9 +1141,10 @@ export class AuxiliaryEditorWindowService
     return this._groups.getGroup(group.id) === group
   }
 
+  /** The group holding this exact instance (not merely an input with the same id). */
   private _findGroupContaining(editor: EditorInput): IEditorGroup | undefined {
     for (const group of this._groups.groups) {
-      if (group.contains(editor)) return group
+      if (group.editors.includes(editor)) return group
     }
     return undefined
   }

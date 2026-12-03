@@ -42,7 +42,7 @@ renderer（主窗口，唯一运行时）
 
 `IAuxiliaryEditorWindowService.openEditorInNewWindow(editor, options)` 是「把某个 `EditorInput` 放进新建辅助窗口」的统一入口，替代调用方自己拼 `_createWindow` + `openEditor`：
 
-- `mode: 'open'`（默认）：用于尚未打开的 input（新建的 `FileEditorInput`、`AcpSessionEditorInput` 等）。若该实例已属于任何组则拒绝——两个组共享同一 input 会在关闭一个时 dispose 掉另一个的标签页。失败时由调用方 dispose 自己创建的 input。
+- `mode: 'open'`（默认）：用于尚未打开的 input（新建的 `FileEditorInput`、`AcpSessionEditorInput` 等）。若该**实例**已属于任何组则拒绝——两个组共享同一 input 会在关闭一个时 dispose 掉另一个的标签页。拒绝条件是实例身份而非 id：id 相同但实例不同的 fresh/clone（如带 `:line` 的链接重新构造的 `FileEditorInput`）必须放行，否则「文件已在别组打开 + Alt+点击带行号链接开新窗口」会被误拒并回退到默认落点。失败时由调用方 dispose 自己创建的 input。
 - `mode: 'move'`：把已在 `source` 组里的编辑器移过去，source 必须仍在且确实包含它。Agent 会话用它保持全局唯一标签页。
 - `mode: 'copy'`：先 clone（要求 input 可 `serialize` 且注册了对应 `deserialize`），成功后在目标组打开 clone；clone 不可用时返回 `reason: 'uncopyable'`（已通知用户）。普通文件在新窗口打开时走这条，原标签页保留。
 
