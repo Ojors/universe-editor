@@ -10,8 +10,34 @@
  *  it returns false.
  *--------------------------------------------------------------------------------------------*/
 
-import type { EditorInput, IEditorGroupsService } from '@universe-editor/platform'
+import type { EditorInput, IEditorGroup, IEditorGroupsService } from '@universe-editor/platform'
 import type { IWindowFocusService } from '../windows/windowFocusService.js'
+
+export interface EditorInGroup {
+  readonly group: IEditorGroup
+  readonly editor: EditorInput
+}
+
+/**
+ * Find the first editor matching `predicate` in the given order. With
+ * `preferActiveEditor`, a group where the match is that group's active editor
+ * wins over an earlier group that only has it in the background. Ordering
+ * policy stays with the caller.
+ */
+export function findEditorInGroups(
+  groups: readonly IEditorGroup[],
+  predicate: (editor: EditorInput) => boolean,
+  preferActiveEditor = false,
+): EditorInGroup | undefined {
+  let opened: EditorInGroup | undefined
+  for (const group of groups) {
+    const editor = group.editors.find(predicate)
+    if (!editor) continue
+    if (!preferActiveEditor || group.activeEditor === editor) return { group, editor }
+    opened ??= { group, editor }
+  }
+  return opened
+}
 
 /**
  * Activate the first editor matching `predicate` across all groups, preferring
@@ -24,14 +50,13 @@ export function revealEditorInGroups(
   windowFocus?: IWindowFocusService,
 ): boolean {
   const active = groups.activeGroup
-  const ordered = [active, ...groups.groups.filter((g) => g !== active)]
-  for (const group of ordered) {
-    const editor = group.editors.find(predicate)
-    if (!editor) continue
-    groups.activateGroup(group)
-    group.setActive(editor)
-    windowFocus?.focusGroup(group)
-    return true
-  }
-  return false
+  const found = findEditorInGroups(
+    [active, ...groups.groups.filter((g) => g !== active)],
+    predicate,
+  )
+  if (!found) return false
+  groups.activateGroup(found.group)
+  found.group.setActive(found.editor)
+  windowFocus?.focusGroup(found.group)
+  return true
 }

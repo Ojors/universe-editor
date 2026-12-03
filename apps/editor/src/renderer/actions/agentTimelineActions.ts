@@ -1074,7 +1074,14 @@ function openCreatedToolCallFile(accessor: ServicesAccessor, arg: unknown, toSid
   if (path === undefined) return
   const uri = toolCallPathUri(path, folder)
   const group = toSide ? ensureSideGroup(editorGroups) : editorGroups.openTargetGroup
-  openResourceForRead(editorGroups, group, uri, editorResolver, accessor.get(IWindowFocusService))
+  openResourceForRead(
+    editorGroups,
+    group,
+    uri,
+    editorResolver,
+    accessor.get(IWindowFocusService),
+    toSide ? { revealIfOpened: false } : undefined,
+  )
 }
 
 export class OpenAcpToolCallPreviewAction extends Action2 {

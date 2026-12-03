@@ -540,7 +540,7 @@ export class FileQuickAccessProvider implements IQuickAccessProvider {
       ensureSideGroup(this._groups)
       // ensureSideGroup activated the side group, so the resolver's
       // activeGroupForOpen routes the new editor there.
-      this._openThroughResolver(uri, true)
+      this._openThroughResolver(uri, true, false)
       return
     }
     this._openInDefaultGroup(uri, opts.pinned)
@@ -637,12 +637,15 @@ export class FileQuickAccessProvider implements IQuickAccessProvider {
     }
   }
 
-  private _openThroughResolver(uri: URI, pinned: boolean): void {
+  private _openThroughResolver(uri: URI, pinned: boolean, revealIfOpened?: boolean): void {
     if (!isFileSystemUri(uri)) {
       this._logger.debug(`file quick open: skipping non-filesystem resource ${uri.toString()}`)
       return
     }
-    void this._editorResolver.openEditor(uri, { pinned })
+    void this._editorResolver.openEditor(uri, {
+      pinned,
+      ...(revealIfOpened !== undefined ? { revealIfOpened } : {}),
+    })
   }
 
   /** Consume a just-closed editor from the stack and deserialize its exact type.

@@ -75,12 +75,20 @@ export interface IEditorResolverService {
    * - `preserveFocus`: open without moving DOM focus to the editor (default
    *   false). Used by single-click preview from list views so the originating
    *   tree keeps focus (and its active-selection highlight).
+   * - `revealIfOpened`: forwarded to IEditorService.openEditor. Explicit side
+   *   opens pass `false` so an already-open copy elsewhere is not revealed
+   *   instead of landing in the side group.
    *
    * Falls back to creating a FileEditorInput when no registration matches.
    */
   openEditor(
     uri: URI,
-    options?: { preferredTypeId?: string; pinned?: boolean; preserveFocus?: boolean },
+    options?: {
+      preferredTypeId?: string
+      pinned?: boolean
+      preserveFocus?: boolean
+      revealIfOpened?: boolean
+    },
   ): Promise<void>
 }
 

@@ -10,6 +10,7 @@
 import {
   Disposable,
   EditorInput,
+  GroupsOrder,
   IEditorGroupsService,
   IEditorInput,
   IEditorService,
@@ -22,9 +23,14 @@ import {
   observableValue,
   toDisposable,
   transaction,
+  type IConfigurationService,
+  type IEditorGroup,
   type ILogger,
 } from '@universe-editor/platform'
 import { EditorGroupsService } from './EditorGroupsService.js'
+import { revealIfOpenEnabled } from './editorSettings.js'
+import { findEditorInGroups } from './revealEditorInGroups.js'
+import type { IWindowFocusService } from '../windows/windowFocusService.js'
 
 class LegacyEditorInput extends EditorInput {
   constructor(private readonly _input: IEditorInput) {
@@ -79,6 +85,8 @@ export class EditorService extends Disposable implements IEditorService {
     private readonly _telemetry?: ITelemetryService,
     private readonly _logger: ILogger = new NullLogger(),
     private readonly _uriIdentity?: IUriIdentityService,
+    private readonly _configurationService?: Pick<IConfigurationService, 'get'>,
+    private readonly _windowFocus?: IWindowFocusService,
   ) {
     super()
     this._groupsService = groupsService ?? new EditorGroupsService()
@@ -123,10 +131,34 @@ export class EditorService extends Disposable implements IEditorService {
 
   openEditor(input: IEditorInput, options?: IOpenEditorServiceOptions): IEditorInput {
     const openTargetGroup = this._groupsService.openTargetGroup
-    const existing = openTargetGroup.editors.find((e) => this._matchesExisting(e, input))
-    // A brand-new editor lands in the lock-aware open target; re-activating one
-    // already in the open-target group stays put.
-    const group = existing ? openTargetGroup : this._groupsService.activeGroupForOpen
+    let existing: EditorInput | undefined
+    let group: IEditorGroup
+
+    if (options?.activate !== false && this._shouldRevealIfOpened(options)) {
+      const found = findEditorInGroups(
+        this._groupsService.getGroups(GroupsOrder.MostRecentlyActive),
+        (editor) => this._matchesExisting(editor, input),
+        true,
+      )
+      if (found) {
+        existing = found.editor
+        group = found.group
+        // Move the open target (and, unless focus must be preserved, the native
+        // window) to the group that already owns the editor.
+        if (group !== openTargetGroup) {
+          this._groupsService.activateGroup(group)
+          if (options?.preserveFocus !== true) this._windowFocus?.focusGroup(group)
+        }
+      } else {
+        group = this._groupsService.activeGroupForOpen
+      }
+    } else {
+      existing = openTargetGroup.editors.find((e) => this._matchesExisting(e, input))
+      // A brand-new editor lands in the lock-aware open target; re-activating one
+      // already in the open-target group stays put.
+      group = existing ? openTargetGroup : this._groupsService.activeGroupForOpen
+    }
+
     let opened: IEditorInput = input
     this._suppressGroupSync++
     try {
@@ -174,6 +206,10 @@ export class EditorService extends Disposable implements IEditorService {
       `openEditor id=${opened.id} type=${opened.type} reused=${existing !== undefined} pinned=${options?.pinned ?? true} activate=${options?.activate !== false}`,
     )
     return opened
+  }
+
+  private _shouldRevealIfOpened(options?: IOpenEditorServiceOptions): boolean {
+    return options?.revealIfOpened ?? revealIfOpenEnabled(this._configurationService)
   }
 
   closeEditor(id: string): void {

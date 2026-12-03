@@ -1587,7 +1587,11 @@ export function PromptInput({
     const openDefault = (input: FileEditorInput): void => {
       // openEditor can dedupe to an existing tab (possibly in another window)
       // and dispose `input`; reveal against the instance it returns.
-      openEditorAndReveal(editorService, input, selection, { pinned: false, focus: false })
+      openEditorAndReveal(editorService, input, selection, {
+        pinned: false,
+        focus: false,
+        ...(target === 'side' ? { revealIfOpened: false } : {}),
+      })
     }
     if (target === 'newWindow' && editorGroups && auxiliaryWindows) {
       const input = createInput()

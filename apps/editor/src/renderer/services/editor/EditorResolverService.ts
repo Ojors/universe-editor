@@ -172,12 +172,18 @@ export class EditorResolverService implements IEditorResolverService {
 
   async openEditor(
     uri: URI,
-    options?: { preferredTypeId?: string; pinned?: boolean; preserveFocus?: boolean },
+    options?: {
+      preferredTypeId?: string
+      pinned?: boolean
+      preserveFocus?: boolean
+      revealIfOpened?: boolean
+    },
   ): Promise<void> {
     const input = this.createEditorInput(uri, options?.preferredTypeId)
     this._editor.openEditor(input, {
       pinned: options?.pinned ?? true,
       ...(options?.preserveFocus === true ? { preserveFocus: true } : {}),
+      ...(options?.revealIfOpened !== undefined ? { revealIfOpened: options.revealIfOpened } : {}),
     })
   }
 }

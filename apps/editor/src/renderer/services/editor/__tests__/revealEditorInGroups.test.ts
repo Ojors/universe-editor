@@ -7,8 +7,13 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { describe, expect, it, vi } from 'vitest'
-import { EditorInput, URI, type IEditorGroupsService } from '@universe-editor/platform'
-import { revealEditorInGroups } from '../revealEditorInGroups.js'
+import {
+  EditorInput,
+  URI,
+  type IEditorGroup,
+  type IEditorGroupsService,
+} from '@universe-editor/platform'
+import { findEditorInGroups, revealEditorInGroups } from '../revealEditorInGroups.js'
 
 class TestInput extends EditorInput {
   constructor(private readonly _uri: URI) {
@@ -27,8 +32,12 @@ class TestInput extends EditorInput {
 
 class SingletonInput extends TestInput {}
 
-function makeGroup(editors: EditorInput[]) {
-  return { editors, setActive: vi.fn() }
+function makeGroup(editors: EditorInput[], activeEditor?: EditorInput) {
+  return { editors, activeEditor, setActive: vi.fn() }
+}
+
+function asGroups(...groups: ReturnType<typeof makeGroup>[]): readonly IEditorGroup[] {
+  return groups as unknown as readonly IEditorGroup[]
 }
 
 function makeGroups(groups: ReturnType<typeof makeGroup>[], activeIndex = 0) {
@@ -76,5 +85,40 @@ describe('revealEditorInGroups', () => {
     expect(revealEditorInGroups(groups, (e) => e instanceof SingletonInput)).toBe(false)
     expect(groups.activateGroup).not.toHaveBeenCalled()
     expect(activeGroup.setActive).not.toHaveBeenCalled()
+  })
+})
+
+describe('findEditorInGroups', () => {
+  it('returns the first match in the given order', () => {
+    const first = new TestInput(URI.file('/first'))
+    const second = new TestInput(URI.file('/second'))
+    const firstGroup = makeGroup([first])
+    const secondGroup = makeGroup([second])
+
+    expect(
+      findEditorInGroups(asGroups(firstGroup, secondGroup), (e) => e instanceof TestInput),
+    ).toEqual({ group: firstGroup, editor: first })
+  })
+
+  it('preferActiveEditor skips an earlier background match', () => {
+    const background = new TestInput(URI.file('/bg'))
+    const other = new TestInput(URI.file('/other'))
+    const active = new TestInput(URI.file('/active'))
+    const backgroundGroup = makeGroup([background], other)
+    const activeGroup = makeGroup([active], active)
+
+    expect(
+      findEditorInGroups(
+        asGroups(backgroundGroup, activeGroup),
+        (e) => e instanceof TestInput,
+        true,
+      ),
+    ).toEqual({ group: activeGroup, editor: active })
+  })
+
+  it('returns undefined when no group matches', () => {
+    const group = makeGroup([new TestInput(URI.file('/a.txt'))])
+
+    expect(findEditorInGroups(asGroups(group), (e) => e instanceof SingletonInput)).toBeUndefined()
   })
 })

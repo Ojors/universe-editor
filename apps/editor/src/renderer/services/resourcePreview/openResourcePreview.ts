@@ -99,13 +99,22 @@ export function openResourcePreview(
  * plain text editor. One body for every "read this file" affordance, so the
  * card header button and the context-menu rows cannot diverge.
  */
+export interface OpenResourceForReadOptions {
+  /** Explicit side opens pass false so an already-open copy elsewhere is not revealed. */
+  revealIfOpened?: boolean
+}
+
 export function openResourceForRead(
   groups: IEditorGroupsService,
   group: IEditorGroup,
   resource: URI,
   resolver: IEditorResolverService,
   windowFocus?: IWindowFocusService,
+  options?: OpenResourceForReadOptions,
 ): void {
   if (openResourcePreviewInGroup(groups, group, resource, windowFocus)) return
-  void resolver.openEditor(resource, { pinned: true })
+  void resolver.openEditor(resource, {
+    pinned: true,
+    ...(options?.revealIfOpened !== undefined ? { revealIfOpened: options.revealIfOpened } : {}),
+  })
 }

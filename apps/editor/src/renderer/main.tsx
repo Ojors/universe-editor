@@ -783,6 +783,8 @@ async function bootstrapWorkbench(): Promise<void> {
       telemetry,
       loggerService.createLogger({ id: 'editor', name: 'Editor' }),
       services.get(IUriIdentityService) as IUriIdentityService,
+      configurationService,
+      windowFocusService,
     ),
   )
   const outputService = workbenchStore.add(instantiation.createInstance(OutputService))

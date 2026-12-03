@@ -268,6 +268,15 @@ export interface IOpenEditorServiceOptions {
   pinned?: boolean
   /** Open without moving keyboard focus to the editor (default: false). */
   preserveFocus?: boolean
+  /**
+   * Reveal an already-opened editor in any editor group instead of opening a
+   * second copy in the open-target group.
+   *
+   * Hint only: explicit group / side-group / new-window opens bypass
+   * IEditorService and ignore it. A background open (`activate: false`) never
+   * reveals. When omitted, the `workbench.editor.revealIfOpen` setting decides.
+   */
+  revealIfOpened?: boolean
 }
 
 export interface IEditorService {
@@ -280,6 +289,9 @@ export interface IEditorService {
    * and the duplicate is disposed. Callers that reveal/focus after opening MUST
    * use the return value, not `activeEditor` — the latter follows the focused
    * part and may point at another window.
+   *
+   * With `revealIfOpened` (or the `workbench.editor.revealIfOpen` setting), an
+   * instance already open in another group is revealed instead of duplicated.
    */
   openEditor(input: IEditorInput, options?: IOpenEditorServiceOptions): IEditorInput
   closeEditor(id: string): void

@@ -263,7 +263,7 @@ describe('OpenAcpToolCall*Action', () => {
     expect(groups.count).toBe(2)
     expect(groups.activeGroup).not.toBe(groups.getGroups()[0])
     expect(resolvedOpens).toEqual([
-      { resource: URI.file('/repo/src/a.ts'), options: { pinned: true } },
+      { resource: URI.file('/repo/src/a.ts'), options: { pinned: true, revealIfOpened: false } },
     ])
   })
 

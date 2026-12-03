@@ -313,6 +313,18 @@ describe('EditorResolverService', () => {
     expect(editorService.openEditor).toHaveBeenLastCalledWith(fileInput, { pinned: true })
   })
 
+  it('forwards revealIfOpened to IEditorService.openEditor', async () => {
+    const { resolver, editorService } = makeEnv()
+    const uri = URI.file('/project/src/main.ts')
+
+    await resolver.openEditor(uri, { pinned: false, revealIfOpened: false })
+
+    expect(editorService.openEditor).toHaveBeenLastCalledWith(expect.anything(), {
+      pinned: false,
+      revealIfOpened: false,
+    })
+  })
+
   it('self-heal: a later higher-priority registration upgrades an open fallback tab in place', () => {
     const { resolver, group } = makeEnv()
     const uri = URI.file('/project/doc.pdf')

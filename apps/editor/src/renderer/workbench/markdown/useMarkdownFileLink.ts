@@ -473,10 +473,14 @@ export function useMarkdownFileLink(
         // e.g. an image extension opens the image preview instead of showing the
         // binary as garbled text (mirrors the explorer / dropped-file path).
         if (effectiveLine === undefined && editorResolver) {
-          void editorResolver.openEditor(uri, { pinned: true })
+          void editorResolver.openEditor(uri, {
+            pinned: true,
+            ...(target === 'side' ? { revealIfOpened: false } : {}),
+          })
           return
         }
         const input = instantiation.createInstance(FileEditorInput, uri)
+        const revealOptions = target === 'side' ? { revealIfOpened: false } : {}
         if (effectiveLine !== undefined) {
           // openEditor dedupes to an already-open tab and disposes `input`, so
           // reveal against the instance it returns (it may live in another window).
@@ -488,10 +492,10 @@ export function useMarkdownFileLink(
               startColumn: effectiveCol ?? 1,
               ...(effectiveEndLine !== undefined ? { endLineNumber: effectiveEndLine } : {}),
             },
-            { pinned: true },
+            { pinned: true, ...revealOptions },
           )
         } else {
-          editorService.openEditor(input, { pinned: true })
+          editorService.openEditor(input, { pinned: true, ...revealOptions })
         }
       })
     },

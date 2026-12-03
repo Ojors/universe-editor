@@ -1666,6 +1666,8 @@ export const ZH_CN_MESSAGES: MessageMap = {
   'settings.workbench.editor': '编辑器',
   'settings.workbench.editor.dragToOpenWindow':
     '将编辑器标签拖出所有编辑器窗口时，在新窗口中打开该编辑器。',
+  'settings.workbench.editor.revealIfOpen':
+    '控制打开文件时是否在已打开的编辑器组中揭示该编辑器。关闭时（默认），编辑器优先在当前活动的编辑器组中打开。开启后，已打开的编辑器会被揭示，而不是在当前活动的编辑器组中再次打开。请注意，某些情况下会忽略此设置，例如强制编辑器在特定组中打开，或在当前活动组的侧边打开时。',
   'settings.breadcrumbs': '面包屑',
   'settings.breadcrumbs.enabled': '在编辑器上方显示面包屑。',
   'settings.breadcrumbs.filePath': '控制面包屑中文件路径的显示方式。',

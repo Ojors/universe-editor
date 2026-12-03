@@ -489,12 +489,16 @@ export const ToolCallCard = memo(function ToolCallCard({
           )
           if (result.handled) return
           const group = ensureSideGroup(editorGroups)
-          openResourceForRead(editorGroups, group, uri, editorResolver, windowFocus)
+          openResourceForRead(editorGroups, group, uri, editorResolver, windowFocus, {
+            revealIfOpened: false,
+          })
         })()
         return
       }
       const group = ensureSideGroup(editorGroups)
-      openResourceForRead(editorGroups, group, uri, editorResolver, windowFocus)
+      openResourceForRead(editorGroups, group, uri, editorResolver, windowFocus, {
+        revealIfOpened: false,
+      })
       return
     }
     openResourceForRead(
